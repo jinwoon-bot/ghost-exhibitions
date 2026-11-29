@@ -1,0 +1,34 @@
+{
+  "clips": {
+    "songaksi_reveal": {
+      "durationMs": 7917,
+      "source": "Bride_lowering_cloth_on_face_af8e31f4.mp4",
+      "edit": "center crop, mute"
+    },
+    "mongdal_reveal": {
+      "durationMs": 7917,
+      "source": "mongdal_reveal.mp4",
+      "edit": "center crop, mute"
+    },
+    "songaksi_lean": {
+      "durationMs": 7917,
+      "source": "songaksi_lean.mp4",
+      "edit": "center crop, mute"
+    },
+    "mongdal_lean": {
+      "durationMs": 7917,
+      "source": "mongdal_lean.mp4",
+      "edit": "center crop, mute"
+    },
+    "songaksi_breath_loop": {
+      "durationMs": 6000,
+      "source": "songaksi_breath_loop.mp4",
+      "edit": "first 36 source frames, torso motion blended into matching lean end, eased return cycle, mute"
+    },
+    "mongdal_breath_loop": {
+      "durationMs": 7000,
+      "source": "mongdal_breath_loop.mp4",
+      "edit": "first 29 source frames, torso motion blended into matching lean end, eased return cycle, mute"
+    }
+  }
+}

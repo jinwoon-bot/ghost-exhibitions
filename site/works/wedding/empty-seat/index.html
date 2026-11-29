@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>빈자리의 혼례</title>
+  <style>html,body{margin:0;background:#000;color:#eee} [hidden]{display:none!important}</style>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <div id="projection" aria-hidden="true"></div>
+  <main id="control" hidden>
+    <header class="masthead">
+      <div><p class="eyebrow">전시 운영</p><h1>빈자리의 혼례</h1></div>
+      <div class="header-actions"><span id="phase" class="state" role="status">대기</span><button id="blackout" class="blackout" title="단축키 B 또는 Esc">즉시 암전</button></div>
+    </header>
+    <p id="lock-state" class="notice" hidden role="alert"></p>
+    <div class="board" id="board" inert>
+      <section class="panel camera-panel" aria-labelledby="camera-title">
+        <div class="section-head"><h2 id="camera-title">의자 카메라</h2><span id="camera-status" class="badge">꺼짐</span></div>
+        <div class="camera-frame" id="camera-frame">
+          <video id="camera" muted playsinline aria-label="운영자용 카메라 화면"></video>
+          <div id="roi-box" aria-hidden="true"></div>
+          <p id="camera-placeholder">카메라를 시작해 의자 위치를 맞추세요.</p>
+        </div>
+        <div class="fields two">
+          <label>카메라 <select id="device"><option value="">기본 카메라</option></select></label>
+          <label>요청 영상 모드 <select id="quality"><option value="auto">자동 · HD, SD 순</option><option value="hd">HD · 720p / 30 fps</option><option value="sd">SD · 480p / 15 fps</option><option value="native">장치 기본값</option></select></label>
+        </div>
+        <div class="button-row"><button id="camera-start" class="primary">카메라 시작</button><button id="camera-stop" disabled>중지</button><button id="calibrate" disabled>빈 의자 보정</button></div>
+        <p id="camera-message" class="muted" role="status">카메라 원본 영상은 저장되지 않습니다.</p>
+        <dl class="metrics">
+          <div><dt>요청 / 실제</dt><dd id="camera-format">–</dd></div>
+          <div><dt>착석 신뢰도</dt><dd id="confidence">–</dd><meter id="confidence-meter" min="0" max="1" value="0" aria-label="착석 신뢰도"></meter></div>
+          <div><dt>의자 밝기</dt><dd id="brightness">–</dd></div>
+        </dl>
+        <details id="roi-settings">
+          <summary>의자 영역과 감지 조정</summary>
+          <p class="muted">프리뷰에서 앉은 관객의 머리부터 무릎까지 사각형으로 드래그하세요. 의자를 비우고 다시 보정하세요.</p>
+          <div class="fields four" id="roi-fields"></div>
+          <div class="fields two" id="detect-fields"></div>
+          <div class="check-row"><label><input id="mirror" type="checkbox"> 화면 좌우 반전</label><label><input id="pose-filter" type="checkbox"> 자세 확인 사용</label></div>
+        </details>
+      </section>
+
+      <div class="stack">
+        <section class="panel" aria-labelledby="play-title">
+          <div class="section-head"><h2 id="play-title">장면 제어</h2><span id="mode" class="badge">자동 감지</span></div>
+          <label class="preview-toggle"><input id="preview" type="checkbox"> 리허설 · 원본 스틸로 동선 확인</label>
+          <p id="media-status" class="muted" role="status">가동 영상 확인 중</p>
+          <div class="button-grid">
+            <button id="seat" class="primary">수동 착석</button><button id="leave">관객 이탈</button>
+            <button id="once">전체 장면 1회</button><button id="restart">장면 재시작</button>
+            <button id="reset">초기화 · 암전 해제</button>
+          </div>
+          <details><summary>영상 파일 상태</summary><ul id="media-list" class="plain-list"></ul></details>
+        </section>
+
+        <section class="panel" aria-labelledby="output-title">
+          <div class="section-head"><h2 id="output-title">프로젝터 출력</h2><span id="connections" class="badge">0개 연결</span></div>
+          <div class="outputs">
+            <button data-view="dual"><span>통합 출력</span><small>빔 1대</small></button>
+            <button data-view="left"><span>왼쪽 · 몽달</span><small>빔 2대</small></button>
+            <button data-view="right"><span>오른쪽 · 손각시</span><small>빔 2대</small></button>
+          </div>
+          <p class="muted">각 창을 프로젝터로 옮기고 <kbd>F</kbd>를 누르세요. <kbd>B</kbd>로 모든 출력을 암전합니다.</p>
+          <p id="projector-message" class="muted" role="status"></p>
+          <details>
+            <summary>배치와 밝기 조정</summary>
+            <div class="check-row"><label><input id="swap" type="checkbox"> 좌우 출력 교환</label></div>
+            <div class="fields two"><label>출력<select id="layout-view"><option value="dual">통합</option><option value="left">왼쪽</option><option value="right">오른쪽</option></select></label>
+            <label>인물<select id="layout-actor"><option value="mongdal">몽달귀신</option><option value="songaksi">손각시</option></select></label></div>
+            <div class="fields two" id="layout-fields"></div>
+          </details>
+        </section>
+      </div>
+
+      <section class="panel bottom" aria-labelledby="log-title">
+        <div class="section-head"><h2 id="log-title">운영 기록</h2><div class="button-row"><button id="preset">Dark Room - Chair Spotlight</button><button id="export">설정 내보내기</button><label class="button" for="import">설정 가져오기</label><input type="file" id="import" accept=".json,application/json" hidden></div></div>
+        <ol class="event-log" id="log" aria-label="최근 전시 기록"></ol>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

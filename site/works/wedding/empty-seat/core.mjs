@@ -1,0 +1,174 @@
+export const actors = ['mongdal', 'songaksi'];
+export const clipKinds = ['reveal', 'lean', 'breath_loop'];
+export const viewNames = ['control', 'dual', 'left', 'right'];
+export const snapshotKey = 'empty-wedding-seat:snapshot:v1';
+export const settingsKey = 'empty-wedding-seat:settings:v1';
+export const heartbeatMs = 250;
+export const staleMs = 2500;
+export const seatedWaitMs = 2000;
+export const now = () => performance.timeOrigin + performance.now();
+export const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
+
+export const defaults = Object.freeze({
+  roi: {x: .33, y: .19, w: .34, h: .66}, mirror: false,
+  enter: .58, exit: .31, enterMs: 1000, exitMs: 1100, lowLight: .55,
+  quality: 'auto', poseFilter: true, swap: false,
+  layout: {
+    dual: {mongdal: {x: 25, y: 50, scale: 92, brightness: 100}, songaksi: {x: 75, y: 50, scale: 92, brightness: 100}},
+    left: {mongdal: {x: 50, y: 50, scale: 94, brightness: 100}, songaksi: {x: 50, y: 50, scale: 94, brightness: 100}},
+    right: {mongdal: {x: 50, y: 50, scale: 94, brightness: 100}, songaksi: {x: 50, y: 50, scale: 94, brightness: 100}},
+  },
+});
+
+export function normalizeSettings(input) {
+  const data = input ?? {};
+  const bounded = (value, fallback, min, max) =>
+    typeof value === 'number' && Number.isFinite(value) ? clamp(value, min, max) : fallback;
+  const x = bounded(data.roi?.x, defaults.roi.x, 0, .85);
+  const y = bounded(data.roi?.y, defaults.roi.y, 0, .85);
+  const enter = bounded(data.enter, defaults.enter, .30, .90);
+  const layout = {};
+  for (const [view, figures] of Object.entries(defaults.layout)) {
+    layout[view] = {};
+    for (const [actor, fallback] of Object.entries(figures)) {
+      const value = data.layout?.[view]?.[actor];
+      layout[view][actor] = {
+        x: bounded(value?.x, fallback.x, 3, 97), y: bounded(value?.y, fallback.y, 4, 96),
+        scale: bounded(value?.scale, fallback.scale, 10, 100),
+        brightness: bounded(value?.brightness, fallback.brightness, 15, 100),
+      };
+    }
+  }
+  return {
+    roi: {x, y, w: bounded(data.roi?.w, Math.min(defaults.roi.w, 1 - x), .15, 1 - x),
+      h: bounded(data.roi?.h, Math.min(defaults.roi.h, 1 - y), .15, 1 - y)},
+    mirror: data.mirror === true, enter, exit: Math.min(enter - .08, bounded(data.exit, defaults.exit, .10, .72)),
+    enterMs: bounded(data.enterMs, defaults.enterMs, 300, 3500),
+    exitMs: bounded(data.exitMs, defaults.exitMs, 350, 3500),
+    lowLight: bounded(data.lowLight, defaults.lowLight, 0, 1),
+    quality: ['auto', 'hd', 'sd', 'native'].includes(data.quality) ? data.quality : defaults.quality,
+    poseFilter: data.poseFilter !== false, swap: data.swap === true, layout,
+  };
+}
+
+export function readMedia(raw) {
+  const clips = {};
+  for (const actor of actors) {
+    clips[actor] = {};
+    for (const kind of clipKinds) {
+      const key = `${actor}_${kind}`;
+      const duration = raw?.clips?.[key]?.durationMs;
+      if (Number.isFinite(duration) && duration >= 1000 && duration <= 30000) {
+        clips[actor][kind] = {url: `assets/video_final/${key}.mp4`, duration};
+      }
+    }
+  }
+  return {clips, complete: actors.every(actor => clipKinds.every(kind => clips[actor][kind]))};
+}
+
+export const offsets = {reveal: {mongdal: 0, songaksi: 350}, lean: {mongdal: 280, songaksi: 0}};
+export const durations = {appearing: 2200, gazing: 2200, exiting: 1400, cooldown: 1000};
+const nextPhase = {seated_wait: 'appearing', appearing: 'revealing', revealing: 'gazing', gazing: 'leaning', leaning: 'holding'};
+export const visiblePhase = phase => ['appearing', 'revealing', 'gazing', 'leaning', 'holding'].includes(phase);
+
+export class Sequence {
+  constructor(onChange = () => {}) {
+    this.onChange = onChange;
+    this.state = {phase: 'idle', since: 0, session: 0};
+    this.mode = 'auto';
+    this.blackout = false;
+    this.cooldownUntil = 0;
+  }
+
+  phase(phase, at, extra = {}) {
+    if (phase === this.state.phase) return;
+    this.state = {phase, since: at, session: this.state.session, ...extra};
+    this.onChange(this.state);
+  }
+
+  candidate(active, at) {
+    if (this.mode !== 'auto' || this.blackout || at < this.cooldownUntil) return;
+    if (active && this.state.phase === 'idle') this.phase('candidate', at);
+    if (!active && this.state.phase === 'candidate') this.phase('idle', at);
+  }
+
+  seat(at, mode = 'auto') {
+    if (this.blackout || !['idle', 'candidate'].includes(this.state.phase) || at < this.cooldownUntil) return false;
+    this.mode = mode;
+    this.phase('seated_wait', at, {session: this.state.session + 1});
+    return true;
+  }
+
+  leave(at) {
+    if (visiblePhase(this.state.phase)) this.phase('exiting', at, {from: this.state});
+    else if (['candidate', 'seated_wait'].includes(this.state.phase)) this.finish(at);
+  }
+
+  finish(at) {
+    this.mode = 'auto';
+    this.cooldownUntil = at + durations.cooldown;
+    this.phase('idle', at);
+  }
+
+  reset(at, blackout = false) {
+    this.blackout = blackout;
+    this.mode = 'auto';
+    this.cooldownUntil = 0;
+    this.phase('idle', at);
+  }
+
+  tick(at, media) {
+    const phaseLengths = {seated_wait: seatedWaitMs, appearing: durations.appearing,
+      revealing: this.clipLength(media, 'reveal', 5500), gazing: durations.gazing,
+      leaning: this.clipLength(media, 'lean', 4500), holding: this.mode === 'once' ? 12000 : Infinity};
+    while (at >= this.state.since + (phaseLengths[this.state.phase] ?? Infinity)) {
+      const end = this.state.since + phaseLengths[this.state.phase];
+      if (this.state.phase === 'holding') this.leave(end);
+      else this.phase(nextPhase[this.state.phase], end);
+    }
+    if (this.state.phase === 'exiting' && at - this.state.since >= durations.exiting) this.finish(at);
+  }
+
+  clipLength(media, key, fallback) {
+    return Math.max(...actors.map(actor => (media.clips[actor]?.[key]?.duration ?? fallback) + offsets[key][actor]));
+  }
+}
+
+export function actorFrame(actor, state, at, media) {
+  const phase = state.phase;
+  if (phase === 'exiting') {
+    const frozen = actorFrame(actor, state.from, state.since, media);
+    return {...frozen, hold: true, alpha: frozen.alpha * (1 - clamp((at - state.since) / durations.exiting, 0, 1))};
+  }
+  const covered = `${actor}_covered`;
+  const gaze = actor === 'mongdal' ? 'mongdal_scroll_lowered' : 'songaksi_gaze';
+  const lean = actor === 'mongdal' ? 'mongdal_lean_with_scroll' : 'songaksi_lean';
+  const elapsed = Math.max(0, at - state.since);
+  if (!visiblePhase(phase)) return {still: covered, alpha: 0};
+  if (phase === 'appearing') {
+    const fraction = clamp((elapsed - (actor === 'songaksi' ? 160 : 0)) / 1900, 0, 1);
+    return {still: covered, alpha: fraction * fraction * (3 - 2 * fraction)};
+  }
+  if (phase === 'gazing') {
+    const clip = media.clips[actor].reveal;
+    return {still: gaze, kind: 'reveal', alpha: 1, end: gaze, hold: true, elapsed: clip?.duration ?? 0};
+  }
+  if (phase === 'revealing' || phase === 'leaning') {
+    const kind = phase === 'revealing' ? 'reveal' : 'lean';
+    const t = elapsed - offsets[kind][actor];
+    if (kind === 'lean' && t < 0) return actorFrame(actor, {...state, phase: 'gazing'}, at, media);
+    return {still: kind === 'reveal' ? covered : gaze, end: kind === 'reveal' ? gaze : lean,
+      alpha: 1, kind, elapsed: t, hold: t < 0};
+  }
+  return {still: lean, end: lean, alpha: 1, kind: 'breath_loop', loop: true,
+    elapsed: elapsed, rate: actor === 'mongdal' ? .93 : 1};
+}
+
+export function actorForView(view, swap) {
+  if (view === 'dual') return actors;
+  return [((view === 'left') !== swap) ? 'mongdal' : 'songaksi'];
+}
+
+export function validSnapshot(snapshot, at) {
+  return snapshot?.type === 'snapshot' && Number.isFinite(snapshot.at) && snapshot.at <= at + 100 && at - snapshot.at < staleMs;
+}

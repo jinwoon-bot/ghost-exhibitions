@@ -10,12 +10,14 @@
   },
   {
     "id": "wedding",
-    "title": "손각시 · 몽달귀신",
+    "title": "빈자리의 혼례 · 손각시와 몽달귀신",
     "tagline": "의자가 채워지면, 혼례가 시작된다.",
-    "description": "착석을 감지하면 두 귀신이 걸어 나와 얼굴을 드러냅니다.",
+    "description": "착석을 감지하면 의자 양옆에 두 귀신이 나타나 얼굴을 드러냅니다.",
     "input": "카메라 · 착석",
-    "entry": "works/wedding/index.html",
-    "extra": "works/wedding/film-review.html"
+    "entry": "works/wedding/empty-seat/index.html",
+    "standalone": true,
+    "extra": "works/wedding/film-review.html",
+    "legacy": "works/wedding/index.html"
   },
   {
     "id": "portrait",

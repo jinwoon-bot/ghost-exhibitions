@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {Sequence, actorForView, actorFrame, normalizeSettings, readMedia, seatedWaitMs, validSnapshot} from '../site/works/wedding/empty-seat/core.mjs';
+import {Occupancy, poseVote} from '../site/works/wedding/empty-seat/occupancy.mjs';
+
+const media = readMedia();
+const advance = (sequence, phase) => {
+  for (let t = 1000; t < 40000; t += 25) {
+    sequence.tick(t, media);
+    if (sequence.state.phase === phase) return t;
+  }
+  assert.fail(`missing ${phase}`);
+};
+
+test('exact 2-second threshold, staggered fade, full repeat and indefinite hold', () => {
+  const sequence = new Sequence();
+  sequence.candidate(true, 400);
+  sequence.seat(700);
+  sequence.tick(700 + seatedWaitMs - 1, media);
+  assert.equal(sequence.state.phase, 'seated_wait');
+  sequence.tick(700 + seatedWaitMs, media);
+  assert.deepEqual(sequence.state, {phase: 'appearing', since: 2700, session: 1});
+  assert.equal(actorFrame('songaksi', sequence.state, 2800, media).alpha, 0);
+  assert.ok(actorFrame('mongdal', sequence.state, 2800, media).alpha > 0);
+  const t = advance(sequence, 'holding');
+  sequence.tick(t + 86_400_000, media);
+  assert.equal(sequence.state.phase, 'holding');
+  assert.notEqual(actorFrame('mongdal', sequence.state, t, media).rate, actorFrame('songaksi', sequence.state, t, media).rate);
+  const finish = t + 86_403_000;
+  sequence.leave(finish - 1400);
+  sequence.tick(finish, media);
+  assert.equal(sequence.state.phase, 'idle');
+  assert.equal(sequence.seat(finish + 999), false);
+  assert.equal(sequence.seat(finish + 1000), true);
+  assert.equal(sequence.state.session, 2);
+});
+
+for (const phase of ['seated_wait', 'appearing', 'revealing', 'gazing', 'leaning', 'holding']) {
+  test(`departure cancels ${phase}`, () => {
+    const sequence = new Sequence();
+    sequence.seat(1000);
+    const time = advance(sequence, phase) + 100;
+    sequence.leave(time);
+    assert.equal(sequence.state.phase, phase === 'seated_wait' ? 'idle' : 'exiting');
+    sequence.tick(time + 1500, media);
+    assert.equal(sequence.state.phase, 'idle');
+    assert.equal(actorFrame('mongdal', sequence.state, time + 1500, media).alpha, 0);
+  });
+}
+
+test('manual once, blackout lock and stale display protection', () => {
+  const sequence = new Sequence();
+  sequence.seat(1000, 'once');
+  const t = advance(sequence, 'holding');
+  sequence.tick(t + 12100, media);
+  assert.equal(sequence.state.phase, 'exiting');
+  sequence.reset(t + 12500, true);
+  assert.equal(sequence.seat(t + 12600), false);
+  sequence.reset(t + 13000);
+  assert.equal(sequence.seat(t + 13100), true);
+  assert.equal(validSnapshot({type: 'snapshot', at: 1000}, 3500), false);
+  assert.equal(validSnapshot({type: 'snapshot', at: 1000}, 3499), true);
+  assert.deepEqual(actorForView('left', false), ['mongdal']);
+  assert.deepEqual(actorForView('right', false), ['songaksi']);
+  assert.deepEqual(actorForView('left', true), ['songaksi']);
+  assert.equal(actorForView('dual', false).length, 2);
+});
+
+test('bounds and portable settings exclude trial camera IDs and images', () => {
+  const settings = normalizeSettings({roi: {x: .95, y: .95, w: 1, h: 1}, enter: .31, exit: .8, deviceId: 'not-portable', quality: 'invalid', pixels: [1]});
+  assert.ok(settings.roi.x + settings.roi.w <= 1);
+  assert.ok(settings.exit <= settings.enter - .08);
+  assert.equal(settings.quality, 'auto');
+  assert.equal('deviceId' in settings, false);
+  assert.equal('pixels' in settings, false);
+});
+
+function scene(type, illumination = 43) {
+  const width = 100, height = 60;
+  const image = new Uint8Array(width * height).fill(illumination);
+  const rect = (left, top, right, bottom, value) => {
+    for (let y = top; y < bottom; y++) image.fill(value, y * width + left, y * width + right);
+  };
+  if (type === 'seated') rect(37, 16, 64, 49, illumination > 20 ? 96 : 37);
+  if (type === 'bag') rect(43, 36, 57, 46, 93);
+  if (type === 'passer') rect(20, 8, 36, 59, 70);
+  return {image, width, height};
+}
+
+function rig(overrides = {}, illumination = 43) {
+  const detector = new Occupancy(normalizeSettings(overrides));
+  let t = 0;
+  const feed = (shape, frames, light = illumination, pose) => {
+    const {image, width, height} = scene(shape, light);
+    let result;
+    for (let i = 0; i < frames; i++) {
+      t += 125;
+      result = detector.sample(image, width, height, t, pose === undefined ? null : {at: t, seated: pose});
+    }
+    return result;
+  };
+  detector.calibrate();
+  assert.equal(feed('empty', 15).status, 'calibrated');
+  return feed;
+}
+
+test('normal light, reject passer and bag, debounce, hold a motionless sitter and rearm', () => {
+  const feed = rig({poseFilter: false});
+  assert.equal(feed('passer', 30).occupied, false);
+  assert.equal(feed('bag', 30).occupied, false);
+  assert.equal(feed('seated', 3).occupied, false);
+  assert.equal(feed('empty', 10).occupied, false);
+  assert.equal(feed('seated', 23).occupied, true);
+  assert.equal(feed('seated', 600).occupied, true);
+  assert.equal(feed('empty', 3).occupied, true);
+  assert.equal(feed('empty', 16).occupied, false);
+  assert.equal(feed('seated', 23).occupied, true);
+});
+
+test('pose rejection, low-light foreground and temporary phone light', () => {
+  const feed = rig();
+  assert.equal(feed('seated', 30, 43, false).occupied, false);
+  assert.equal(feed('empty', 15, 98).status, 'exposure');
+  assert.equal(feed('empty', 15).occupied, false);
+  assert.equal(feed('seated', 30, 43, true).occupied, true);
+  assert.equal(feed('empty', 7, 100).occupied, true);
+  assert.equal(feed('empty', 20, 100).occupied, false);
+  const dark = rig({lowLight: .8}, 10);
+  assert.equal(dark('seated', 28).occupied, true);
+  assert.equal(dark('empty', 24, 0).status, 'dark');
+  assert.equal(dark('empty', 24, 0).occupied, false);
+});
+
+test('pose filters standing visitor and selects seated figure among bystanders', () => {
+  const pose = (x, seated) => {
+    const points = [];
+    const set = (i, x, y, z = 0) => { points[i] = {x, y, z, visibility: .9}; };
+    set(11, x - .05, .3); set(12, x + .05, .3);
+    set(23, x - .05, .58); set(24, x + .05, .58);
+    set(25, x - .05, seated ? .61 : .72, seated ? -.2 : 0);
+    set(27, x - .05, .86, seated ? -.2 : 0);
+    return points;
+  };
+  const roi = normalizeSettings().roi;
+  assert.equal(poseVote([pose(.5, false)], roi, false), false);
+  assert.equal(poseVote([pose(.2, true), pose(.5, true)], roi, false), true);
+  assert.equal(poseVote([pose(.2, true), pose(.5, false)], roi, false), false);
+});
