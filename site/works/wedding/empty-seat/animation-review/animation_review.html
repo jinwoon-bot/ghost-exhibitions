@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>빈자리의 혼례 · 애니메이션 검토</title>
+  <link rel="stylesheet" href="review.css">
+  <script defer src="review-sequence.js"></script>
+  <script defer src="review.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>빈자리의 혼례</h1>
+      <p>캐릭터 애니메이션 검토</p>
+    </header>
+    <div class="desk">
+      <section aria-label="투사 미리보기" class="preview">
+        <div class="view-control">
+          <label>미리보기 <select id="view">
+            <option value="combined">합성</option><option value="mongdal">몽달귀신</option><option value="songaksi">손각시</option>
+          </select></label>
+          <button id="fullscreen">투사만 전체 화면</button>
+        </div>
+        <canvas id="stage" width="540" height="960" aria-label="세로 9:16 캐릭터 화면"></canvas>
+      </section>
+      <div class="controls">
+        <section class="panel" aria-labelledby="play-title">
+          <h2 id="play-title">재생</h2>
+          <div class="transport">
+            <button id="arrive" class="primary">관객 착석</button>
+            <button id="depart">관객 이탈</button>
+            <button id="play">재생</button>
+            <button id="pause">일시 정지</button>
+            <button id="restart">처음부터</button>
+          </div>
+          <label for="timeline" class="scrub-label">타임라인 <output id="time">0.00초</output></label>
+          <input id="timeline" type="range" min="0" max="25" step="0.0416666667" value="0">
+          <div class="transport secondary">
+            <button id="prev">이전 프레임</button>
+            <button id="next">다음 프레임</button>
+            <label>재생 속도 <select id="speed"><option value="1">100%</option><option value=".5">50%</option><option value=".25">25%</option></select></label>
+          </div>
+          <dl aria-label="현재 단계">
+            <div><dt>몽달귀신</dt><dd id="phase-mongdal">대기</dd></div>
+            <div><dt>손각시</dt><dd id="phase-songaksi">대기</dd></div>
+          </dl>
+          <p id="media-status" role="status">영상 불러오는 중</p>
+        </section>
+        <section class="panel" aria-labelledby="timing-title">
+          <h2 id="timing-title">타이밍</h2>
+          <div id="timing" class="fields"></div>
+        </section>
+        <section class="panel" aria-labelledby="layout-title">
+          <h2 id="layout-title">인물 배치</h2>
+          <div id="layout" class="fields"></div>
+          <button id="defaults">기본 설정 복원</button>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

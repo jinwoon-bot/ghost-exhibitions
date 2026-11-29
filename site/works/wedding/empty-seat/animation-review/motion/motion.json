@@ -1,0 +1,14 @@
+{
+  "mongdal": {
+    "reveal": 97,
+    "gaze": 35,
+    "lean": 82,
+    "hold": 154
+  },
+  "songaksi": {
+    "reveal": 121,
+    "gaze": 35,
+    "lean": 82,
+    "hold": 133
+  }
+}
