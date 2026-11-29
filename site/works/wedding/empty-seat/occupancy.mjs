@@ -1,5 +1,5 @@
 import {clamp} from './core.mjs';
-import {analyzePoses} from './pose.mjs';
+import {analyzePoses,poseFreshMs} from './pose.mjs';
 
 export const sensorGraceMs = 2800;
 
@@ -32,12 +32,12 @@ export class Occupancy {
     this.calibration = {start: null, frames: 0, sum: null, squares: null};
   }
 
-  sample(luma, width, height, at, pose = null) {
+  sample(luma,width,height,at,pose=null,poseFailed=false) {
     const shape = `${width}x${height}`;
     if (this.shape && this.shape !== shape) this.invalidate();
     this.shape = shape;
     if (this.lastAt !== null && at <= this.lastAt) return null;
-    if (this.lastAt !== null && at - this.lastAt > 500) {
+    if (this.lastAt !== null && at - this.lastAt > 800) {
       this.pendingAt = null;
       this.pendingExitAt = null;
     }
@@ -58,7 +58,9 @@ export class Occupancy {
     const brightness = total / count;
     const light = lit / count;
     const info = {occupied: this.occupied, candidate: false, score: this.confidence, brightness, light, at, entryValid:false};
-    const poseFresh = Boolean(pose && at-pose.at <= 850 && at>=pose.at);
+    const poseFresh=Boolean(pose&&at-pose.at<=poseFreshMs&&at>=pose.at);
+    const strongPose=this.settings.poseFilter&&poseFresh&&pose.seated&&pose.reliable!==false;
+    const seatedShape=strongPose||(this.settings.poseFilter&&poseFresh&&pose.partialSeat&&pose.inChair);
     if (this.calibration) {
       if (poseFresh && pose.seated) { this.calibration=null;return {...info,status:'calibration-occupied'}; }
       return {...info, ...this.learn(luma, at, brightness, light)};
@@ -81,17 +83,22 @@ export class Occupancy {
     const frameMotion = this.lastFrame ? this.measureMotion(luma) : 0;
     this.lastFrame = new Uint8Array(luma);
     if ((outside.length > 32 && Math.abs(shift) > 19 && changedOutside > .55) ||
-        (light < referenceLight * .19 && brightness < this.background.brightness * .31) ||
+        (!seatedShape && light < referenceLight * .19 && brightness < this.background.brightness * .31) ||
         (frameMotion > .55 && Math.abs(shift) > 11)) return this.defer(info, 'exposure');
     this.invalidAt = null;
 
     const mask = new Uint8Array(luma.length);
+    let darker=0,brighter=0;
     const floor = 15 - 8 * this.settings.lowLight;
     for (let row = top; row < bottom; row++) {
       for (let col = left; col < right; col++) {
         const i = row * width + col;
         const correction = clamp(shift, -9, 9) * Math.min(1, mean[i] / 18);
-        if (Math.abs(luma[i] - mean[i] - correction) > Math.max(floor, noise[i] * 3 + 5)) mask[i] = 1;
+        const difference=luma[i]-mean[i]-correction;
+        if(Math.abs(difference)>Math.max(floor,noise[i]*3+5)){
+          mask[i]=1;
+          if(difference>0)brighter++;else darker++;
+        }
       }
     }
     const evidence = this.spatial(mask,width,height,left,top,right,bottom);
@@ -100,19 +107,22 @@ export class Occupancy {
     const smoothing = 1 - Math.exp(-dt / (this.occupied ? 230 : 170));
     this.confidence += (raw - this.confidence) * smoothing;
 
-    const strongPose = this.settings.poseFilter && poseFresh && pose.seated && pose.reliable !== false;
-    const veto = this.settings.poseFilter && poseFresh && pose.reliable && !pose.seated && (pose.inChair||!this.occupied);
+    const veto=this.settings.poseFilter&&poseFresh&&pose.reliable&&!pose.seated&&pose.inChair;
     const partial=this.settings.poseFilter&&poseFresh&&pose.partialSeat&&!veto;
+    const upper=partial&&pose.upperSeat;
     const poseFallback = this.settings.poseFilter && this.settings.dimFallback && !veto && !strongPose &&
       Math.min(brightness, this.background.brightness) < 20;
-    const method = strongPose?'hybrid':partial?'partial-hybrid':poseFallback?'dim-fallback':this.settings.poseFilter?'pose-wait':'background';
-    const entryThreshold = Math.min(.95,this.settings.enter+(poseFallback&&!partial ? .12 : 0));
-    const entryHold = this.settings.enterMs+(partial?380:poseFallback?650:0);
-    const fused = strongPose ? Math.max(this.confidence, .60*(pose.confidence??.8)+.40*this.confidence+.15) : this.confidence;
-    const shaped = evidence.torso > .15 && evidence.seat > .16 && evidence.rows > (poseFallback ? .52 : .32);
-    const supported = strongPose ? evidence.coverage >= .055 && this.confidence >= .13 : shaped;
-    const candidate = !this.occupied && supported && fused >= entryThreshold &&
-      (strongPose||partial||poseFallback||!this.settings.poseFilter);
+    const failureFallback=this.settings.poseFilter&&poseFailed&&this.settings.aiFallback;
+    const backgroundOnly=poseFallback||failureFallback;
+    const method=strongPose?'hybrid':upper?'upper-hybrid':partial?'partial-hybrid':failureFallback?'ai-fallback':poseFallback?'dim-fallback':this.settings.poseFilter?'pose-wait':'background';
+    const entryThreshold=Math.min(.95,this.settings.enter+(backgroundOnly&&!partial ? .12 : 0));
+    const entryHold=this.settings.enterMs+(upper?650:partial?380:backgroundOnly?800:0);
+    const fused=strongPose||upper?Math.max(this.confidence,(upper ? .52 : .60)*(pose.confidence??.8)+.40*this.confidence+.15):this.confidence;
+    const shaped=evidence.torso>.15&&evidence.seat>.16&&evidence.rows>(backgroundOnly ? .52 : .32);
+    const supported=strongPose?evidence.coverage>=.055&&this.confidence>=.13:upper?evidence.torso>=.22&&evidence.coverage>=.11:shaped;
+    const uniformLightChange=!seatedShape && Math.max(darker,brighter)>count*.72&&Math.min(darker,brighter)<count*.035;
+    const candidate = !this.occupied && !uniformLightChange && supported && fused >= entryThreshold &&
+      (strongPose||partial||backgroundOnly||!this.settings.poseFilter);
     this.pendingAt = candidate ? (this.pendingAt ?? at) : null;
     if (this.pendingAt !== null && at - this.pendingAt >= entryHold) {
       this.occupied = true;
@@ -133,7 +143,8 @@ export class Occupancy {
       for (let i = 0; i < mean.length; i++) mean[i] += .007 * (luma[i] - mean[i]);
     }
     return {...info, candidate: candidate && !this.occupied, occupied: this.occupied, score: this.confidence, raw,
-      departed, person:poseFresh && Boolean(pose.present), poseReason:poseFresh?pose.reason:null, method,
+      departed,person:poseFresh&&Boolean(pose.present),poseReason:poseFresh?pose.reason:null,method,
+      rejection:uniformLightChange?'uniform-light':veto?'standing':!supported?'insufficient':null,
       entryValid:this.occupied && !exiting, status:method,
       enterProgress: this.pendingAt === null ? 0 : Math.min(1, (at - this.pendingAt) / entryHold),
       exitProgress: this.pendingExitAt === null ? 0 : Math.min(1, (at - this.pendingExitAt) / this.settings.exitMs),

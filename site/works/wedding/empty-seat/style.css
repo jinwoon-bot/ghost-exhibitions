@@ -110,3 +110,4 @@ kbd{font:inherit;color:var(--text);padding:.02rem .28rem;border:1px solid #46504
 .event-log time{display:inline-block;color:var(--accent);margin-right:.6rem;font-variant-numeric:tabular-nums}
 @media(max-width:850px){.board{grid-template-columns:1fr}}
 @media(max-width:450px){#control{padding-top:1.15rem}.masthead{align-items:flex-start}.four{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.media-probe{position:fixed;left:0;top:0;width:2px;height:2px;opacity:.001;pointer-events:none;z-index:-1}

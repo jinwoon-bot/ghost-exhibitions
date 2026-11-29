@@ -48,13 +48,14 @@
           <div><dt>AI 모델</dt><dd id="diag-model">–</dd></div><div><dt>사람 감지</dt><dd id="diag-person">–</dd></div>
           <div><dt>관절 추론</dt><dd id="diag-pose">–</dd></div><div><dt>의자 영역</dt><dd id="diag-roi">–</dd></div>
           <div><dt>착석 자세</dt><dd id="diag-seated">–</dd></div><div><dt>현재 판정 방식</dt><dd id="diag-method">–</dd></div>
+          <div><dt>의자 점유</dt><dd id="diag-occupied">–</dd></div><div><dt>판정 근거</dt><dd id="diag-reason">–</dd></div>
         </dl>
         <div id="roi-settings" class="camera-settings">
           <div class="section-head"><h3>카메라와 AI 설정</h3><button id="pose-retry">AI 다시 시작</button></div>
           <p class="muted">프리뷰에서 앉은 관객의 머리부터 무릎까지 사각형으로 드래그하세요. 의자를 비우고 다시 보정하세요.</p>
           <div class="fields four" id="roi-fields"></div>
           <div class="fields two" id="detect-fields"></div>
-          <div class="check-row"><label><input id="mirror" type="checkbox"> 화면 좌우 반전</label><label><input id="pose-filter" type="checkbox"> 자세 확인 사용</label><label><input id="dim-fallback" type="checkbox"> 저조도에서 배경 감지 보조</label></div>
+          <div class="check-row"><label><input id="mirror" type="checkbox"> 화면 좌우 반전</label><label><input id="pose-filter" type="checkbox"> 자세 확인 사용</label><label><input id="dim-fallback" type="checkbox"> 저조도에서 배경 감지 보조</label><label><input id="ai-fallback" type="checkbox"> AI 오류 시 배경 감지 허용</label></div>
         </div>
         <div class="calibration-wizard">
           <div class="section-head"><h3>의자 보정 마법사</h3><span id="wizard-count" class="badge">1 / 7</span></div>
@@ -68,7 +69,8 @@
           <div class="section-head"><h2 id="preview-title">실시간 투사 미리보기</h2><span id="preview-phase" class="badge">대기</span></div>
           <div id="operator-preview" class="stage-preview" aria-label="선택한 투사 출력 미리보기"><div id="layout-overlay" hidden></div></div>
           <span id="preview-tag" class="preview-tag" hidden></span>
-          <dl class="active-assets"><div><dt>몽달귀신</dt><dd id="asset-mongdal">–</dd></div><div><dt>손각시</dt><dd id="asset-songaksi">–</dd></div></dl>
+          <dl class="active-assets"><div><dt>몽달귀신 · <span id="asset-state-mongdal">암전</span></dt><dd id="asset-mongdal">–</dd></div><div><dt>손각시 · <span id="asset-state-songaksi">암전</span></dt><dd id="asset-songaksi">–</dd></div></dl>
+          <p id="projection-elapsed" class="muted">경과 시간 · –</p>
           <p id="preview-error" class="muted" role="status" hidden></p>
         </section>
         <section class="panel" aria-labelledby="rehearsal-title">
@@ -85,6 +87,7 @@
           <fieldset class="mode-control"><legend>장면 시작 방식</legend><label><input type="radio" name="operation" id="mode-auto" checked> 실제 카메라 · 자동 감지</label><label><input type="radio" name="operation" id="mode-manual"> 수동 테스트 · AI 판정과 별도</label></fieldset>
           <label class="preview-toggle" id="preview-option" hidden><input id="preview" type="checkbox"> 스틸 이미지로 동선 점검</label>
           <p id="media-status" class="muted" role="status">가동 영상 확인 중</p>
+          <button id="media-recheck">MP4 다시 검사</button>
           <div class="button-grid">
             <button id="seat" class="primary">수동 착석</button><button id="leave">관객 이탈</button>
             <button id="once">전체 장면 1회</button><button id="restart">장면 재시작</button>
@@ -102,6 +105,7 @@
           </div>
           <p class="muted">각 창을 프로젝터로 옮기고 <kbd>F</kbd>를 누르세요. <kbd>B</kbd>로 모든 출력을 암전합니다.</p>
           <p id="projector-message" class="muted" role="status"></p>
+          <p id="projector-fallback" class="muted" hidden>연결된 출력의 일부에서 정지 이미지 대체 중</p>
         </section>
       </div>
 
@@ -115,6 +119,7 @@
       <section class="panel bottom" aria-labelledby="timing-title">
         <div class="section-head"><h2 id="timing-title">애니메이션 타이밍</h2><button id="timing-reset">기본 타이밍 복원</button></div>
         <div id="timing-fields" class="director-fields"></div>
+        <p id="timing-total" class="muted"></p>
         <p class="muted">시간 변경은 다음 관객부터 실제 투사에 적용됩니다. 미리보기에는 즉시 적용됩니다.</p>
         <p id="timing-warning" class="muted" role="status"></p>
       </section>

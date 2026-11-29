@@ -101,9 +101,9 @@ export function createDirector(node,media,{getSettings,update,applyProfile,opera
   }
   new ResizeObserver(placeHandles).observe(stage);
 
-  const syncTiming=controls(node('timing-fields'),[['enterMs','착석 확인',300,3500,50],...timingFields],(key,value)=>{
+  const syncTiming=controls(node('timing-fields'),[['enterMs','착석 확인',300,3500,50],['exitMs','이탈 확인',350,3500,50],...timingFields],(key,value)=>{
     const settings=getSettings();
-    update(key==='enterMs'?{...settings,enterMs:value}:{...settings,timing:{...settings.timing,[key]:value}});
+    update(key==='enterMs'||key==='exitMs'?{...settings,[key]:value}:{...settings,timing:{...settings.timing,[key]:value}});
   });
   const phaseButtons=timeline.ranges.map((range,index)=>{
     const button=document.createElement('button');button.textContent=index===5?'호흡':phaseLabels[range.phase];
@@ -140,10 +140,11 @@ export function createDirector(node,media,{getSettings,update,applyProfile,opera
       const {group,check,sync}=graphics[actor],layout=values.layout[view][actor];
       group.hidden=!actorForView(view,values.swap).includes(actor);sync(layout);check.checked=layout.safe;
     }
-    syncTiming({...values.timing,enterMs:values.enterMs});
+    syncTiming({...values.timing,enterMs:values.enterMs,exitMs:values.exitMs});
     const limits=['reveal','lean'].map(key=>[key,motionTiming(media,values.timing,key)]).filter(([,r])=>r.limited);
     node('timing-warning').textContent=limits.map(([key,r])=>`${key==='reveal'?'얼굴 공개':'기울임'}은 0.65–1.60배 범위에서 ${seconds(r.duration)}로 재생`).join(' · ');
     timeline=rehearsalTimeline(media,values.timing);
+    node('timing-total').textContent=`미리보기 전체 ${seconds(timeline.total)} · 관객 모드의 호흡은 이탈까지 계속`;
     position=Math.min(position,timeline.total);seek.max=String(timeline.total);
     placeHandles();lastUi=-Infinity;updatePlayerClock();refresh();
   }
@@ -157,7 +158,7 @@ export function createDirector(node,media,{getSettings,update,applyProfile,opera
   bind('layout-view',sync,'change');
   bind('layout-toggle',()=>{editing=!editing;overlay.hidden=!editing;node('layout-toggle').setAttribute('aria-pressed',String(editing));
     if(editing){stage.scrollIntoView({block:'nearest',behavior:'smooth'});placeHandles();}lastUi=-Infinity;updatePlayerClock();refresh();});
-  bind('timing-reset',()=>{update({...getSettings(),enterMs:defaults.enterMs,timing:{...timingDefaults}});record('기본 타이밍 복원');});
+  bind('timing-reset',()=>{update({...getSettings(),enterMs:defaults.enterMs,exitMs:defaults.exitMs,timing:{...timingDefaults}});record('기본 타이밍 복원');});
   bind('player-play',()=>jump(0,true));bind('player-restart',()=>jump(0,true));bind('player-stop',stop);
   bind('player-pause',()=>{updatePlayerClock();paused=true;lastUi=-Infinity;updatePlayerClock();refresh();});
   bind('player-resume',()=>{started=performance.now()-position;paused=false;lastUi=-Infinity;updatePlayerClock();refresh();});

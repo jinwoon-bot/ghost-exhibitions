@@ -47,7 +47,7 @@ export function normalizeSettings(input) {
   const seatSignature=signature && ['x','y','torso','aspect'].every(k=>Number.isFinite(signature[k])) &&
     signature.x>=0 && signature.x<=1 && signature.y>=0 && signature.y<=1 && signature.torso>=.04 && signature.torso<=1 &&
     signature.aspect>=.35 && signature.aspect<=4 && signature.roi===calibrationKey(roi,data.mirror===true) ?
-    {x:signature.x,y:signature.y,torso:signature.torso,aspect:signature.aspect,roi:signature.roi} : null;
+    {x:signature.x,y:signature.y,torso:signature.torso,aspect:signature.aspect,roi:signature.roi,basis:signature.basis==='upper'?'upper':'hip'} : null;
   return {
     roi,seatSignature,timing:normalizeTiming(data.timing),
     mirror: data.mirror === true, enter, exit: Math.min(enter - .08, bounded(data.exit, defaults.exit, .10, .72)),
@@ -56,7 +56,7 @@ export function normalizeSettings(input) {
     lowLight: bounded(data.lowLight, defaults.lowLight, 0, 1),
     quality: ['auto', 'hd', 'sd', 'native'].includes(data.quality) ? data.quality : defaults.quality,
     poseFilter: data.poseFilter !== false, poseMin:bounded(data.poseMin, defaults.poseMin,.4,.86),
-    dimFallback:data.dimFallback !== false, swap: data.swap === true, layout,
+    dimFallback:data.dimFallback!==false,aiFallback:data.aiFallback===true,swap:data.swap===true,layout,
   };
 }
 

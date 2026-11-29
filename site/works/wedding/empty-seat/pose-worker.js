@@ -12,15 +12,21 @@ function inspect(bitmap,roi) {
   if(crop.width!==w||crop.height!==h){crop.width=w;crop.height=h;}
   cropContext.drawImage(bitmap,x0*bitmap.width,y0*bitmap.height,width,height,0,0,w,h);
   const local=self.light.prepare(crop);
+  let nearby;
   if(!local.unusable){
     const result=landmarker.detect(local.input);
     if(result.landmarks.length){
-      return {method:'chair',unusable:false,worlds:result.worldLandmarks,
+      nearby={method:'chair',unusable:false,worlds:result.worldLandmarks,
         poses:result.landmarks.map(person=>person.map(p=>({...p,x:x0+p.x*(x1-x0),y:y0+p.y*(y1-y0),z:p.z*(x1-x0)})))};
+      if(nearby.poses.some(person=>[0,11,12,23,24].some(i=>{
+        const point=person[i];
+        return point&&point.visibility>=.38&&point.x>=roi.x&&point.x<=roi.x+roi.w&&point.y>=roi.y&&point.y<=roi.y+roi.h;
+      })))return nearby;
     }
   }
   const full=self.light.prepare(bitmap);
   const result=full.unusable?null:landmarker.detect(full.input);
+  if(nearby&&!result?.landmarks.length)return nearby;
   return {method:'frame',unusable:local.unusable&&full.unusable,poses:result?.landmarks??[],worlds:result?.worldLandmarks??[]};
 }
 

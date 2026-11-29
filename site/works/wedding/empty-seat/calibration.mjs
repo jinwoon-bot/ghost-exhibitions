@@ -19,7 +19,7 @@ export function createCalibration(node,{beginEmpty,applySeat,saveSeat,getSetting
     const preset=getSettings().seatSignature,person=latest?.pose?.primary,sample=person?.signature;
     const {roi,mirror}=getSettings();
     if(!latest?.calibrated||!preset||!person?.inChair||!sample||person.reason==='standing'||(latest.occupancy?.raw??0)<.25)return null;
-    if(preset.roi!==calibrationKey(roi,mirror)||Math.abs(preset.aspect-latest.aspect)>.025||
+    if((preset.basis??'hip')!==sample.basis||preset.roi!==calibrationKey(roi,mirror)||Math.abs(preset.aspect-latest.aspect)>.025||
        Math.abs(preset.x-sample.x)>roi.w*.24||Math.abs(preset.y-sample.y)>roi.h*.10||Math.abs(preset.torso-sample.torso)>.045)return null;
     return preset;
   }
@@ -29,13 +29,13 @@ export function createCalibration(node,{beginEmpty,applySeat,saveSeat,getSetting
     if(step===3&&waiting&&value.calibrated){waiting=false;step=4;}
     if(step===3&&waiting&&value.calibrationRejected)waiting=false;
     const person=value.pose?.primary;
-    if(step===4&&person?.inChair&&person.signature?.torso>=.06&&person.reason!=='standing'&&person.confidence>=getSettings().poseMin&&
+    if(step===4&&person?.inChair&&person.signature?.torso>=.04&&person.reason!=='standing'&&person.confidence>=getSettings().poseMin&&
        value.occupancy?.raw>=.25&&samples.at(-1)?.at!==value.pose.at){
       samples.push({...person.signature,at:value.pose.at});
-      samples=samples.filter(item=>value.pose.at-item.at<2100);
+      samples=samples.filter(item=>value.pose.at-item.at<2500&&item.basis===person.signature.basis);
       const range=Math.max(...samples.map(p=>p.y))-Math.min(...samples.map(p=>p.y));
       if(samples.length>=4&&samples.at(-1).at-samples[0].at>=550&&range<getSettings().roi.h*.14){
-        trained={x:median(samples,'x'),y:median(samples,'y'),torso:median(samples,'torso'),aspect:value.aspect,
+        trained={x:median(samples,'x'),y:median(samples,'y'),torso:median(samples,'torso'),aspect:value.aspect,basis:person.signature.basis,
           roi:calibrationKey(getSettings().roi,getSettings().mirror)};
       }
     }

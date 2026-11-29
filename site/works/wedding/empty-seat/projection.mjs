@@ -1,5 +1,6 @@
 import {actorForView,actorFrame,actors,clipKinds,clamp,figureGeometry,heartbeatMs,normalizeSettings,now,snapshotKey,validSnapshot,visiblePhase} from './core.mjs';
 import {normalizeTiming} from './timeline.mjs';
+import {mediaError} from './media-check.mjs';
 
 function videoElement(clip, report) {
   const video = document.createElement('video');
@@ -8,7 +9,7 @@ function videoElement(clip, report) {
   video.muted = true;
   video.playsInline = true;
   video.disablePictureInPicture = true;
-  video.addEventListener('error', () => report(`${clip.url.split('/').at(-1)} · ${video.error?.message || '재생 오류'}`));
+  video.addEventListener('error', () => report(`${clip.url.split('/').at(-1)} · ${mediaError(video)}`));
   video.src = clip.url;
   return video;
 }
@@ -37,6 +38,7 @@ class Figure {
       this.root.append(element);
     }
     this.videos = new Map();
+    this.playErrors = new Set();
     for (const [kind, clip] of Object.entries(media.clips[actor])) {
       const video = videoElement(clip, report);
       this.videos.set(kind, video);
@@ -59,6 +61,7 @@ class Figure {
     this.underlay?.classList.remove('shown');
     this.underlay=null;
     this.progress = null;
+    this.kind='black';
   }
 
   show(frame, useStills, session, wallTime) {
@@ -76,8 +79,21 @@ class Figure {
     const fallback = !useStills && anchor?.complete && anchor.naturalWidth ? anchor : still;
     let surface = fallback;
     let progressing = false;
-    if (video && !video.error && frame.elapsed >= 0) {
+    const requested=Boolean(frame.kind&&frame.elapsed>=0&&!useStills&&frame.breathLevel!==0);
+    this.kind=useStills?'still':requested?'fallback':'hold';
+    if (video && !video.error && !this.playErrors.has(video) && frame.elapsed >= 0) {
       const duration = video.duration;
+      const start=()=>{
+        if(!this.starting&&video.paused){
+          const play=video.play().catch(error=>{
+            if(error.name!=='AbortError'){
+              this.playErrors.add(video);
+              this.report(`${this.actor} · ${frame.kind} 재생 시작 실패 · ${error.message}`);
+            }
+          }).finally(()=>{if(this.starting===play)this.starting=null;});
+          this.starting=play;
+        }
+      };
       if (Number.isFinite(duration) && duration > 0) {
         const rate = frame.rate ?? 1;
         const t = frame.elapsed * rate / 1000;
@@ -90,29 +106,26 @@ class Figure {
         video.playbackRate = rate;
         const tolerance = holding ? .025 : this.active===video ? .30 : .12;
         if (!video.seeking && drift > tolerance) video.currentTime = desired;
-        if (holding) video.pause();
-        else if (video.paused && !this.starting) {
-          this.starting = video.play().catch(error => {
-            if (error.name !== 'AbortError') this.report(`${this.actor} · ${error.message}`);
-          }).finally(() => { this.starting = null; });
-        }
-        if (video.readyState >= 2 && !video.seeking && drift <= tolerance) surface = video;
-        else if (this.active===video) surface = video;
+        if (holding&&video.readyState>=2)video.pause();
+        else if(!holding||video.readyState<2)start();
+        if (video.readyState>=2&&!video.seeking&&drift<=tolerance) {
+          surface=video;
+          this.kind=holding?'video-held':'video';
+        } else if(this.active===video&&video.readyState>=2)surface=video;
         progressing = !holding;
-      }
-    }
-    if (video?.error && !useStills) {
-      this.hide();
-      return;
+      }else {start();progressing=true;}
     }
     if (video && surface !== video && this.active?.tagName==='VIDEO') {
       this.active.pause();
-      surface = this.active;
+      surface=this.active.error?fallback:this.active;
     }
     if (progressing && !document.hidden) {
       if (this.progress?.video!==video || Math.abs(video.currentTime-this.progress.time)>.014) {
         this.progress={video,time:video.currentTime,changed:wallTime};
-      } else if (wallTime-this.progress.changed>1900) this.report(`${this.actor} · ${frame.kind} 영상 정지`);
+      } else if (wallTime-this.progress.changed>2400) {
+        this.report(`${this.actor} · ${frame.kind} 영상 프레임 정지`);
+        this.kind='fallback';
+      }
     } else this.progress=null;
     if (surface !== this.active) {
       if (this.active) {
@@ -134,22 +147,31 @@ class Figure {
   }
 
   asset() {
-    if (this.root.style.opacity==='0') return '–';
-    return (this.active?.currentSrc||this.active?.src)?.split('/').at(-1) || '–';
+    if(this.root.style.opacity==='0')return {name:'–',kind:'black'};
+    return {name:(this.active?.currentSrc||this.active?.src)?.split('/').at(-1)||'–',kind:this.kind};
   }
 }
 
 export function runProjection(view,media,channel,{root=document.querySelector('#projection'),monitor=false,onStatus,readPresentation}={}) {
   const id = crypto.randomUUID();
-  let snapshot,settings=normalizeSettings(),timing=normalizeTiming(),viewKey,currentView=view;
+  let snapshot,settings=normalizeSettings(),timing=normalizeTiming(),viewKey,currentView=view,status;
   const errors = new Set();
   const report = message => errors.add(message);
   const figures = Object.fromEntries(actors.map(actor => [actor, new Figure(actor, media, report)]));
   root.append(...Object.values(figures).map(figure => figure.root));
   const presence = () => {
-    if (!monitor) channel.postMessage({type: 'projector', id, view, at: now(), errors: [...errors]});
-    onStatus?.({assets:actors.map(actor=>figures[actor].asset()),errors:[...errors]});
+    if (!monitor) channel.postMessage({type:'projector',id,view,at:now(),errors:[...errors],aspect:root.clientWidth/root.clientHeight,
+      fallback:actors.some(actor=>['fallback','still'].includes(figures[actor].asset().kind))});
   };
+  let previous='';
+  function notifyStatus(wallTime,time,state,simulation){
+    if(!onStatus||wallTime-(status??0)<100)return;
+    status=wallTime;
+    const value={assets:actors.map(actor=>figures[actor].asset()),errors:[...errors],simulation,
+      elapsed:state&&state.phase!=='idle'?Math.max(0,time-state.since):null};
+    const key=JSON.stringify({...value,elapsed:value.elapsed===null?null:Math.floor(value.elapsed/100)});
+    if(key!==previous){previous=key;onStatus(value);}
+  }
   const update = message => {
     if (!validSnapshot(message, now()) || (snapshot && message.at < snapshot.at)) return;
     snapshot = message;
@@ -175,6 +197,7 @@ export function runProjection(view,media,channel,{root=document.querySelector('#
     if (data?.type === 'clear-projector-errors') {
       errors.clear();
       for (const figure of Object.values(figures)) {
+        figure.playErrors.clear();
         for (const video of figure.videos.values()) if (video.error) video.load();
       }
       presence();
@@ -212,6 +235,7 @@ export function runProjection(view,media,channel,{root=document.querySelector('#
       }
       else figure.hide();
     }
+    notifyStatus(time,simulated?.time??time,state,Boolean(simulated));
   }
   const render = () => {
     renderFrame();
@@ -227,27 +251,4 @@ export function runProjection(view,media,channel,{root=document.querySelector('#
   setInterval(watchdog, heartbeatMs);
   requestAnimationFrame(render);
   return {update,refresh:renderFrame};
-}
-
-export async function verifyMedia(media) {
-  const entries = actors.flatMap(actor => clipKinds.map(kind => [`${actor}_${kind}`, media.clips[actor][kind]]));
-  return Promise.all(entries.map(async ([name, clip]) => {
-    if (!clip) return {name, status: 'missing'};
-    const video = videoElement(clip, () => {});
-    try {
-      await new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => reject(Error('로딩 시간 초과')), 12000);
-        const done = result => { clearTimeout(timeout); result(); };
-        video.addEventListener('loadeddata', () => done(resolve), {once: true});
-        video.addEventListener('error', () => done(() => reject(Error(video.error?.message || '디코딩 실패'))), {once: true});
-      });
-      if (video.videoWidth !== video.videoHeight || Math.abs(video.duration * 1000 - clip.duration) > 150) throw Error('규격 또는 길이 불일치');
-      return {name, status: 'ready', info: `${video.videoWidth}×${video.videoHeight} · ${video.duration.toFixed(2)}초`};
-    } catch (error) {
-      return {name, status: 'error', info: error.message};
-    } finally {
-      video.removeAttribute('src');
-      video.load();
-    }
-  }));
 }

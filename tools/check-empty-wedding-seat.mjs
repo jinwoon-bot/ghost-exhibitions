@@ -113,13 +113,13 @@ function scene(type, illumination = 43) {
 function rig(overrides = {}, illumination = 43) {
   const detector = new Occupancy(normalizeSettings(overrides));
   let t = 0;
-  const feed = (shape, frames, light = illumination, pose) => {
+  const feed = (shape, frames, light = illumination, pose, poseFailed=false) => {
     const {image, width, height} = scene(shape, light);
     let result;
     for (let i = 0; i < frames; i++) {
       t += 125;
       const evidence=typeof pose==='object'?{...pose,at:t}:pose===undefined?null:{at:t,seated:pose};
-      result = detector.sample(image, width, height, t,evidence);
+      result=detector.sample(image,width,height,t,evidence,poseFailed);
     }
     return result;
   };
@@ -251,4 +251,36 @@ test('layout never stretches a character and requires an explicit switch to allo
   const signature={x:.5,y:.63,torso:.28,aspect:4/3,roi:calibrationKey(config.roi,false),deviceId:'private'};
   assert.equal(normalizeSettings({seatSignature:signature}).seatSignature.deviceId,undefined);
   assert.equal(normalizeSettings({seatSignature:signature,mirror:true}).seatSignature,null);
+});
+
+test('upper-body recording permits seated evidence without visible hips, knees, or ankles',()=>{
+  const body=[];
+  for(const [i,x,y] of [[0,.5,.30],[11,.43,.42],[12,.57,.42],[13,.41,.53],[14,.59,.53]])body[i]={x,y,visibility:.92};
+  const roi=normalizeSettings().roi;
+  const sample=analyzePoses([body],[],roi,false);
+  assert.equal(sample.reason,'upper-unregistered');
+  const trained=analyzePoses([body],[],roi,false,.52,sample.primary.signature);
+  assert.equal(trained.upperSeat,true);
+  const feed=rig();
+  assert.equal(feed('empty',20,43,trained).occupied,false);
+  assert.equal(feed('seated',26,43,trained).occupied,true);
+  assert.equal(feed('seated',18,43).occupied,true);
+  assert.equal(feed('empty',22,43).occupied,false);
+});
+
+test('AI failure background mode is opt-in and still rejects full-region lighting changes',()=>{
+  assert.equal(rig()('seated',30,43,null,true).occupied,false);
+  const fallback=rig({aiFallback:true});
+  assert.equal(fallback('seated',32,43,null,true).method,'ai-fallback');
+  assert.equal(fallback('seated',16,43,null,true).occupied,true);
+  const normalized=normalizeSettings({aiFallback:true});
+  const detector=new Occupancy(normalized);
+  const image=new Uint8Array(100*60).fill(40);
+  detector.calibrate();
+  for(let i=0;i<17;i++)detector.sample(image,100,60,i*125);
+  for(let row=11;row<51;row++)image.fill(80,row*100+33,row*100+67);
+  let result;
+  for(let i=17;i<50;i++)result=detector.sample(image,100,60,i*125,null,true);
+  assert.equal(result.rejection,'uniform-light');
+  assert.equal(result.occupied,false);
 });

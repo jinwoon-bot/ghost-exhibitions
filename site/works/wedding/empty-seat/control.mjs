@@ -1,8 +1,9 @@
 import {CameraInput} from './camera.mjs';
 import {Occupancy, sensorGraceMs} from './occupancy.mjs';
-import {analyzePoses, drawPose} from './pose.mjs';
+import {analyzePoses,drawPose,poseFreshMs} from './pose.mjs';
 import {Sequence,calibrationKey,clamp,defaults,heartbeatMs,normalizeSettings,now,settingsKey,snapshotKey,staleMs,visiblePhase} from './core.mjs';
-import {runProjection, verifyMedia} from './projection.mjs';
+import {runProjection} from './projection.mjs';
+import {verifyMedia} from './media-check.mjs';
 import {createDirector} from './director.mjs';
 import {createCalibration} from './calibration.mjs';
 import {phaseLabels as phases} from './timeline.mjs';
@@ -18,12 +19,15 @@ const messages = {
   dark: '의자 영상이 너무 어둡습니다. 자동 감지를 보류합니다.',
   exposure: '조명이 크게 바뀌었습니다. 자동 감지를 보류합니다.',
   'pose-wait': '착석 자세 확인 중 · 머리, 엉덩이, 무릎이 카메라에 보이게 배치하세요.',
-  hybrid:'자세와 의자 점유를 함께 확인 중','partial-hybrid':'부분 자세와 의자 점유를 함께 확인 중',background:'의자 배경 감지 중 · 자세 분석 꺼짐',
+  hybrid:'자세와 의자 점유를 함께 확인 중','partial-hybrid':'부분 자세와 의자 점유를 함께 확인 중',
+  'upper-hybrid':'등록된 상체 자세와 의자 점유를 함께 확인 중','ai-fallback':'AI 오류 · 운영자가 허용한 배경 감지 적용',background:'의자 배경 감지 중 · 자세 분석 꺼짐',
 };
-const poseReasons={outside:'의자 영역 밖',torso:'상체 자세 불충분',standing:'착석 자세 아님',legs:'무릎 또는 발목 가시도 부족',partial:'관절 가시도 부족','partial-seat':'하체가 일부 가려짐'};
-const methods={hybrid:'자세 + 배경','partial-hybrid':'부분 자세 + 배경','dim-fallback':'저조도 배경 보조',background:'배경만 사용','pose-wait':'착석 자세 근거 대기'};
+const poseReasons={outside:'의자 영역 밖',torso:'상체 자세 불충분',standing:'착석 자세 아님',legs:'무릎 또는 발목 가시도 부족',partial:'관절 가시도 부족','partial-seat':'하체가 일부 가려짐','upper-seat':'등록한 상체 자세 확인','upper-unregistered':'상체만 보임 · 착석 기준 등록 필요'};
+const methods={hybrid:'자세 + 배경','partial-hybrid':'부분 자세 + 배경','upper-hybrid':'등록 상체 + 배경','ai-fallback':'AI 오류 · 배경 대체','dim-fallback':'저조도 배경 보조',background:'배경만 사용','pose-wait':'착석 자세 근거 대기'};
 const formatPercent=value=>Number.isFinite(value)?`${Math.round(value*100)}%`:'–';
 const formatMs=value=>Number.isFinite(value)?`${Math.round(value)} ms`:'–';
+const assetKinds={black:'암전',video:'실제 MP4 재생','video-held':'실제 MP4 프레임 유지',hold:'연출용 정지 프레임',still:'수동 정지 이미지',fallback:'정지 이미지 또는 이전 프레임으로 대체 중'};
+const rejections={'uniform-light':'의자 영역 전체의 밝기 변화',standing:'의자 영역 안 비착석 자세',insufficient:'의자 점유 근거 부족'};
 
 const currentSettings = () => {
   try { return normalizeSettings(JSON.parse(localStorage.getItem(settingsKey))); }
@@ -69,7 +73,7 @@ export function runControl(media, channel) {
   let poseTimes=[], poseRestarts=0, departureAt=-Infinity;
   let releaseControl, frameLost = false, cameraFaultAt=null, disconnectTimer, manualInhibit = false, restartAt = null, cameraCalibrated = false;
   let lastSnapshotAt = -Infinity, lastMediaError = '', preservedWarning = '', framerate = 0, screenWindowId = 0;
-  let director,wizard,liveSeatSignature=null,poseStatus='off',poseStartupTimer;
+  let director,wizard,liveSeatSignature=null,poseStatus='off',poseStartupTimer,checking=false;
   const sequence = new Sequence(state => {
     record(phases[state.phase]);
     renderState();
@@ -77,9 +81,12 @@ export function runControl(media, channel) {
   });
 
   const projection=runProjection('dual',media,new BroadcastChannel(snapshotKey),{root:node('operator-preview'),monitor:true,
-    readPresentation:()=>director?.presentation(),onStatus:({assets,errors})=>{
-    node('asset-mongdal').textContent=assets[0];
-    node('asset-songaksi').textContent=assets[1];
+    readPresentation:()=>director?.presentation(),onStatus:({assets,errors,elapsed,simulation})=>{
+    for(const [index,actor] of ['mongdal','songaksi'].entries()){
+      node(`asset-${actor}`).textContent=assets[index].name;
+      node(`asset-state-${actor}`).textContent=assetKinds[assets[index].kind];
+    }
+    node('projection-elapsed').textContent=`${simulation?'미리보기':'현재 단계'} 경과 · ${elapsed===null?'–':`${(elapsed/1000).toFixed(1)}초`}`;
     node('preview-error').hidden=errors.length===0;
     node('preview-error').textContent=errors.join(' · ');
   }});
@@ -323,7 +330,7 @@ export function runControl(media, channel) {
     const rgba = context.getImageData(0, 0, 160, height).data;
     const luma = new Uint8Array(160 * height);
     for (let i = 0, k = 0; i < luma.length; i++, k += 4) luma[i] = (77 * rgba[k] + 150 * rgba[k + 1] + 29 * rgba[k + 2]) >> 8;
-    const result = occupancy.sample(luma, 160, height, time, poseResult);
+    const result=occupancy.sample(luma,160,height,time,poseResult,poseStatus==='error');
     if(result?.status==='uncalibrated' && cameraCalibrated){cameraCalibrated=false;record('카메라 영상 크기 변경 · 재보정 필요');}
     if (result && (cameraFaultAt===null || result.status==='calibrated')) {
       cameraFaultAt=null;
@@ -352,7 +359,7 @@ export function runControl(media, channel) {
       node('camera-format').textContent = '–';
       cameraMessage.textContent = notice || (cameraStatus === 'requesting' ? '브라우저 카메라 권한을 기다리는 중입니다.' : '카메라 원본 영상은 저장되지 않습니다.');
     }
-    const currentPose=poseResult && performance.now()-poseResult.at<850 ? poseResult:null;
+    const currentPose=poseResult&&performance.now()-poseResult.at<poseFreshMs?poseResult:null;
     const currentTime=performance.now();
     poseTimes=poseTimes.filter(time=>currentTime-time<2200);
     const inferenceFps=poseTimes.length>1?1000*(poseTimes.length-1)/(poseTimes.at(-1)-poseTimes[0]):null;
@@ -380,6 +387,9 @@ export function runControl(media, channel) {
       person:!usable?'판정 불가':detected?'감지됨':'감지 없음',pose:currentPose?.unusable?'암부 신호 부족':detected?(currentPose.source==='chair'?'의자 영역 관절':'전체 영상 관절'):'관절 자료 없음',
       roi:!detected?'대기':currentPose.inChair?'의자 영역 안':'의자 영역 밖',
       seated:seen?.entryValid?'착석 확인':detected&&currentPose.reason==='standing'?'서 있는 자세':detected&&currentPose.seated?'착석 자세 · 점유 확인 중':'불확실',
+      occupied:!frames||!cameraCalibrated?'판정 불가':seen?.suspended?'판정 보류':seen?.occupied?'예':'아니요',
+      reason:seen?.suspended?(messages[seen.status]??'판정 보류'):seen?.occupied?'점유 유지':
+        rejections[seen?.rejection]??poseReasons[seen?.poseReason]??(seen?.candidate?'연속 착석 확인 중':cameraCalibrated?'착석 근거 대기':'빈 의자 보정 필요'),
       method:methods[seen?.method]??(cameraCalibrated?'보류':'빈 의자 보정 필요')};
     for(const [key,value] of Object.entries(diagnostics)){const output=node(`diag-${key}`);if(output.textContent!==value)output.textContent=value;}
     wizard?.update({connected:cameraStatus==='live',frames,calibrated:cameraCalibrated,calibrationRejected:Boolean(preservedWarning),
@@ -411,7 +421,7 @@ export function runControl(media, channel) {
   const roiFields = fields(node('roi-fields'), [['x','왼쪽',0,1,.01], ['y','위쪽',0,1,.01],
     ['w','너비',.15,1,.01], ['h','높이',.15,1,.01]], (key, value) => updateSettings({...settings, roi: {...settings.roi, [key]: value}}, true));
   const detectFields = fields(node('detect-fields'), [['enter','착석 기준',.3,.9,.01], ['exit','이탈 기준',.1,.72,.01],
-    ['exitMs','이탈 확인 (ms)',350,3500,50], ['lowLight','저조도 민감도',0,1,.05],
+    ['lowLight','저조도 민감도',0,1,.05],
     ['poseMin','최소 관절 가시도',.4,.86,.01]],
   (key, value) => updateSettings({...settings, [key]: value}));
   function syncForm() {
@@ -419,6 +429,7 @@ export function runControl(media, channel) {
     node('mirror').checked = settings.mirror;
     node('pose-filter').checked = settings.poseFilter;
     node('dim-fallback').checked = settings.dimFallback;
+    node('ai-fallback').checked=settings.aiFallback;
     node('swap').checked = settings.swap;
     video.classList.toggle('mirror', settings.mirror);
     drawRoi();
@@ -443,6 +454,8 @@ export function runControl(media, channel) {
     startPose();
   });
   bind('dim-fallback','change',event=>updateSettings({...settings,dimFallback:event.target.checked}));
+  bind('ai-fallback','change',event=>updateSettings({...settings,aiFallback:event.target.checked}));
+  bind('media-recheck','click',checkMedia);
   bind('debug','change',event=>{
     node('pose-overlay').hidden=!event.target.checked;
     displayCamera();
@@ -588,6 +601,10 @@ export function runControl(media, channel) {
       record(`프로젝터 신호 종료 · ${value.view}`);
     }
     node('connections').textContent = `${projectors.size}개 연결`;
+    node('projector-fallback').hidden=![...projectors.values()].some(data=>data.fallback);
+    const selected=[...projectors.values()].find(data=>data.view===node('layout-view').value&&Number.isFinite(data.aspect)&&data.aspect>0);
+    const aspect=String(selected?.aspect??16/9);
+    if(node('operator-preview').style.aspectRatio!==aspect)node('operator-preview').style.aspectRatio=aspect;
     for (const button of projectorButtons) button.dataset.linked = String([...projectors.values()].some(data => data.view === button.dataset.view));
     const failures = [...projectors.values()].flatMap(data => data.errors ?? []);
     if (failures.length) {
@@ -596,7 +613,6 @@ export function runControl(media, channel) {
       if (lastMediaError !== error) {
         lastMediaError = error;
         record(`투사 오류 · ${error}`);
-        if (!useStills) blackout();
       }
     } else if (lastMediaError) {
       node('projector-message').textContent = '';
@@ -661,15 +677,29 @@ export function runControl(media, channel) {
   }
   syncForm();
   renderState();
-  verifyMedia(media).then(results => {
-    permitOutput = results.every(result => result.status === 'ready');
-    node('media-status').textContent = permitOutput ? '검수 등록 영상 6개 재생 준비 완료' : '검수 등록 영상이 부족합니다. 리허설 모드에서 동선을 확인할 수 있습니다.';
-    for (const {name, status, info} of results) {
+  async function checkMedia(){
+    if(checking)return;
+    checking=true;
+    node('media-recheck').disabled=true;
+    node('media-list').replaceChildren();
+    node('media-status').textContent='MP4 재생 확인 중 · 0 / 6';
+    let count=0;
+    try{
+      const results=await verifyMedia(media,({name,status,info})=>{
       const item = document.createElement('li');
-      item.textContent = `${name}.mp4 · ${status === 'missing' ? '미등록' : info}`;
+      item.dataset.status=status;
+      item.textContent=`${name}.mp4 · ${info}`;
       node('media-list').append(item);
+      node('media-status').textContent=`MP4 재생 확인 중 · ${++count} / 6`;
+      });
+      permitOutput=results.length===6&&results.every(result=>result.status==='ready');
+      node('media-status').textContent=permitOutput?'검수 등록 영상 6개 재생 준비 완료':'MP4 재생 검증 실패 · 영상 파일 상태를 확인하세요. 수동 정지 이미지 리허설은 사용할 수 있습니다.';
+    }finally{
+      checking=false;
+      node('media-recheck').disabled=false;
+      renderState();
+      publish();
     }
-    renderState();
-    publish();
-  });
+  }
+  checkMedia();
 }

@@ -5,6 +5,15 @@ const links = [[0,11],[0,12],[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12
 const legs = [[23,25,27],[24,26,28]];
 const midpoint = (a,b) => ({x:(a.x+b.x)/2, y:(a.y+b.y)/2});
 const valid = (point, min = .32) => point && Number.isFinite(point.x) && Number.isFinite(point.y) && point.visibility >= min;
+export const poseFreshMs=1400;
+
+function matchesSeat(signature,trained,roi){
+  if(!trained||(trained.basis??'hip')!==signature.basis)return false;
+  const upper=signature.basis==='upper';
+  return Math.abs(signature.x-trained.x)<=roi.w*(upper ? .22 : .30) &&
+    Math.abs(signature.y-trained.y)<=roi.h*(upper ? .095 : .14) &&
+    Math.abs(signature.torso-trained.torso)<=Math.max(upper ? .024 : .043,trained.torso*.30);
+}
 
 function bend(a, b, c) {
   if (!a || !b || !c) return null;
@@ -30,7 +39,7 @@ export function analyzePoses(landmarks, worlds, roi, mirror, minimum = .52, trai
     if (core.every(point => valid(point))) {
       const shoulder = midpoint(core[0],core[1]), hip = midpoint(core[2],core[3]);
       const torso = hip.y-shoulder.y;
-      person.signature={x:hip.x,y:hip.y,torso};
+      person.signature={x:hip.x,y:hip.y,torso,basis:'hip'};
       person.inChair = hip.x >= roi.x+roi.w*.06 && hip.x <= roi.x+roi.w*.94 &&
         hip.y >= roi.y+roi.h*.36 && hip.y <= roi.y+roi.h*.95;
       const angleSource = worlds[index]?.length ? worlds[index] : detected.map(p => ({...p,z:(p.z??0)*.5}));
@@ -38,12 +47,27 @@ export function analyzePoses(landmarks, worlds, roi, mirror, minimum = .52, trai
         .map(ids => ({degrees:bend(...ids.map(i=>angleSource[i])), confidence:Math.min(...ids.map(i=>points[i].visibility))}))
         .filter(angle => angle.degrees !== null && angle.confidence >= Math.max(.36,minimum-.08));
       const bent=angles.some(angle=>angle.degrees<149);
-      const trainedMatch=trained&&Math.abs(hip.x-trained.x)<=roi.w*.30&&Math.abs(hip.y-trained.y)<=roi.h*.14&&Math.abs(torso-trained.torso)<=Math.max(.043,trained.torso*.30);
+      const trainedMatch=matchesSeat(person.signature,trained,roi);
       const partialKnee=[25,26].some(i=>valid(points[i],minimum-.10)&&points[i].y>=hip.y-.05&&points[i].y<=hip.y+Math.max(.045,torso*.40));
       person.reliable=confidence>=minimum&&(angles.length>0||!person.inChair||torso<.05);
       person.seated=person.reliable&&person.inChair&&torso>=.05&&bent;
       person.partialSeat=person.inChair&&torso>=.06&&confidence>=minimum&&!person.reliable&&(trainedMatch||partialKnee);
       person.reason=!person.inChair?'outside':torso<.05?'torso':person.seated?'seated':angles.length?'standing':person.partialSeat?'partial-seat':'legs';
+    }
+    if(!person.reliable&&[0,11,12].every(i=>valid(points[i],minimum))){
+      const shoulder=midpoint(points[11],points[12]);
+      const span=shoulder.y-points[0].y;
+      const upper={x:shoulder.x,y:shoulder.y,torso:span,basis:'upper'};
+      const onChair=shoulder.x>=roi.x+roi.w*.12&&shoulder.x<=roi.x+roi.w*.88&&
+        shoulder.y>=roi.y+roi.h*.14&&shoulder.y<=roi.y+roi.h*.64&&span>=.04;
+      if(onChair&&(!person.signature||trained?.basis==='upper')){
+        person.inChair=true;
+        person.signature=upper;
+        person.confidence=Math.min(...[0,11,12].map(i=>points[i].visibility));
+        person.upperSeat=matchesSeat(upper,trained,roi);
+        person.partialSeat||=person.upperSeat;
+        person.reason=person.upperSeat?'upper-seat':'upper-unregistered';
+      }
     }
     people.push(person);
   }
@@ -52,7 +76,8 @@ export function analyzePoses(landmarks, worlds, roi, mirror, minimum = .52, trai
   const inChair = people.filter(person=>person.inChair).sort((a,b)=>b.confidence-a.confidence)[0];
   const primary = seated ?? partial ?? inChair ?? people.reduce((best,p)=>!best||p.confidence>best.confidence?p:best,null);
   return {people, primary, present:people.length>0, seated:Boolean(seated), reliable:Boolean(primary?.reliable),
-    inChair:Boolean(primary?.inChair),partialSeat:Boolean(partial),reason:primary?.reason??'none',confidence:primary?.confidence??null};
+    inChair:Boolean(primary?.inChair),partialSeat:Boolean(partial),upperSeat:Boolean(primary?.upperSeat),
+    reason:primary?.reason??'none',confidence:primary?.confidence??null};
 }
 
 export function drawPose(canvas, analysis, color, evidence) {
