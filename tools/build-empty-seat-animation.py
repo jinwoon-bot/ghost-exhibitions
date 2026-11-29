@@ -173,6 +173,41 @@ def soften_short_look(frames, count):
         yield cv2.addWeighted(frames[before],1-fraction,frames[after],fraction,0)
 
 
+def songaksi_inward_gaze(frame, source_index):
+    """Use the original face texture and bias the turn toward the lower left."""
+    first_turn=.71*float(smooth((source_index-62)/35))
+    second_turn=.29*float(smooth((source_index-105)/20))
+    turn=first_turn+second_turn
+    if turn==0:
+        return frame
+    # Full-resolution positions in the fixed, aligned Songaksi take.
+    track=np.array([(62,331,104),(77,309,106),(85,292,111),(94,276,119),
+                    (106,265,130),(116,255,139),(125,257,149)])
+    face_x,face_y=(float(np.interp(source_index,track[:,0],track[:,axis])) for axis in (1,2))
+    across=(X-face_x)/35
+    down=(Y-face_y)/40
+    features=np.exp(-((across-.13)**2+((down+.13)*1.05)**2)*1.37)
+    head=(1-smooth((np.abs(X-face_x-6)-30)/42))*(1-smooth((Y-face_y+1)/55))
+    # Move the eyes/nose more than the ear-side contour to suggest turning.
+    # The original black eye sockets and carved texture remain in the image.
+    dx=turn*(3.9*head+11.1*features)
+    dy=-turn*(2.0*head+5.0*features)
+    return black_plate(remap(frame,dx,dy))
+
+
+def mongdal_follow_through(frame, progress):
+    """Let the upper body follow after the original downward look has begun."""
+    flex=float(smooth((progress-.31)/.69))
+    if flex==0:
+        return frame
+    angle=math.radians(5.5*flex)
+    x,y=X-366,Y-401
+    upper=1-smooth((Yn-.43)/.22)
+    dx=upper*(x*(math.cos(angle)-1)+y*math.sin(angle))
+    dy=upper*(-x*math.sin(angle)+y*(math.cos(angle)-1)-10.5*flex)
+    return black_plate(remap(frame,dx,dy))
+
+
 def build_motion(actor, ffmpeg, inputs, output):
     bride = actor == "songaksi"
     reference=load_still(inputs / f"{actor}_front.png")
@@ -197,9 +232,13 @@ def build_motion(actor, ffmpeg, inputs, output):
     reveal_frames=[blend_region(aligned(frame,reveal_alignment),ground,foot_lock) for frame in reveal[:left+1]]
     look_frames=[blend_region(aligned(frame,look_alignment),ground,foot_lock) for frame in attention[right:]]
     look_frames=list(stabilize_incoming(reveal_frames[-1],look_frames,match_scroll=not bride))
+    if bride:
+        look_frames=[songaksi_inward_gaze(frame,look_start+right+index) for index,frame in enumerate(look_frames)]
     boundary=max(3,split-look_start-right)
     lean_cut=lean_end-look_start-right
     second_look=list(soften_short_look(look_frames[lean_cut:],22))
+    if not bride:
+        second_look=[mongdal_follow_through(frame,index/(len(second_look)-1)) for index,frame in enumerate(second_look)]
     clips={
         "reveal":lengthen_ends(reveal_frames,1,2),
         "gaze":[reveal_frames[-1]]+look_frames[:boundary+1],
@@ -222,7 +261,7 @@ def breath_frames(actor):
 
 def breathing(actor, pose):
     count=breath_frames(actor)
-    axis=.52 if actor=="mongdal" else .46
+    axis=.54 if actor=="mongdal" else .46
     front=np.exp(-((Xn-axis)/.19)**2-((Yn-.34)/.13)**2)
     left=np.exp(-((Xn-axis+.125)/.088)**2-((Yn-.48)/.17)**2)
     right=np.exp(-((Xn-axis-.13)/.088)**2-((Yn-.50)/.17)**2)
