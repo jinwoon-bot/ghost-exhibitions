@@ -25,3 +25,11 @@
 #operator fieldset select {
   max-width: 100%;
 }
+#gwan[hidden]{display:none}
+#gwan,#gwan>canvas,#gwan>svg{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+.gwan-mode .memorial{width:min(97vw,calc(95dvh * 1.74))}
+.gwan-mode .photograph{aspect-ratio:1672/941}
+.gwan-mode .inner-frame{background:#272820}
+.gwan-mode .photograph>img,.gwan-mode .photograph>canvas{visibility:hidden}
+body.started #operatorHandle{display:none}
+#startPortraitMode{margin:0 0 14px}

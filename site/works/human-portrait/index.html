@@ -8,7 +8,7 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="../dokkaebi/style.css?v=2.3.0">
   <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.mjs?v=scene-polish"></script>
+  <script type="module" src="./app.mjs?v=gwan"></script>
 </head>
 <body>
   <main id="exhibition" aria-label="당신을 보는 인물 영정">
@@ -20,6 +20,7 @@
             <img id="portrait" src="./assets/portrait-human.webp" alt="짙은 한복을 입고 정면을 응시하는 한국 여성의 오래된 흑백 초상">
             <canvas id="leftEye" aria-hidden="true"></canvas>
             <canvas id="rightEye" aria-hidden="true"></canvas>
+            <div id="gwan" hidden aria-hidden="true"></div>
           </div>
         </div>
         <i class="ribbon ribbon-left" aria-hidden="true"></i>
@@ -29,7 +30,9 @@
     <section id="startScreen" aria-label="작품 시작">
       <div class="start-content">
         <p class="eyebrow">당신을 보는 영정</p>
-        <h1>인물 영정</h1>
+        <h1 id="portraitTitle">고관대면</h1>
+        <label for="startPortraitMode">전시 이미지</label>
+        <select id="startPortraitMode"><option value="gwan">고관대면</option><option value="human">인물 영정</option></select>
         <button id="startCamera" class="start-primary" disabled>카메라로 시작</button>
         <p class="permission-note">관객의 좌우 위치를 감지하려면 카메라를 허용해 주세요.</p>
         <div class="start-options">
@@ -65,11 +68,21 @@
       <fieldset>
         <legend>관객 선택</legend>
         <label for="priority">첫 관객을 고르는 기준</label>
-        <select id="priority"><option value="center">중앙 우선</option><option value="nearest">가까운 사람 우선</option></select>
+        <select id="priority"><option value="nearest">가까운 사람 우선</option><option value="center">중앙 우선</option></select>
         <label>중앙 관람 구역 너비 <output id="zoneValue">60%</output><input id="zone" type="range" min="30" max="100" step="5" value="60"></label>
         <div id="aimMap" aria-hidden="true"><i id="aimZone"></i><i id="aimDot" hidden></i></div>
         <label>최소 얼굴 너비 <output id="minWidthValue">5.5%</output><input id="minWidth" type="range" min="3.5" max="12" step=".5" value="5.5"></label>
         <p class="help">구역 안에서 먼저 한 사람을 선택합니다. 화면에 크고 뚜렷하게 잡히는 거리에 서서 시험해 주세요.</p>
+      </fieldset>
+      <fieldset>
+        <legend>영정과 눈동자</legend>
+        <label>전시 이미지 <select id="portraitMode"><option value="gwan">고관대면</option><option value="human">인물 영정</option></select></label>
+        <label>감도 <input id="gazeGain" type="range" min=".5" max="2" step=".05" value="1.2"></label>
+        <label>동공 이동 (고관대면 / 인물 영정) <input id="gwanRange" type="number" min="4" max="23" value="19"><input id="humanRange" type="number" min="4" max="24" value="20"></label>
+        <label>보간 (ms) <input id="gazeSmooth" type="number" min="100" max="750" value="150"></label>
+        <label>이탈 유지 (ms) <input id="gazeHold" type="number" min="350" max="3000" step="50" value="1000"></label>
+        <label class="check"><input id="haunt" type="checkbox"> 약한 반응 지연과 간헐적인 미세 선행</label>
+        <button id="operatorFull">전체화면</button><button id="operatorDemo">마우스로 시연</button>
       </fieldset>
       <button id="resetGaze">정면으로 초기화 (R)</button>
       <p class="help">D 운영 설정 · F 전체화면 · R 정면 초기화<br>카메라 영상을 저장하거나 전송하지 않습니다.</p>

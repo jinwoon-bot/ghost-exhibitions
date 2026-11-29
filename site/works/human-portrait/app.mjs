@@ -1,6 +1,7 @@
 import { EyeComposite } from "../dokkaebi/lib/eye-composite.mjs?v=scene-polish";
 import { Gaze } from "../dokkaebi/lib/gaze.js?v=2.3.1";
 import { Audience, frameInterval, lostMs } from "./audience.mjs";
+import { prepareGwan } from "./gwan.mjs";
 
 const $ = id => document.getElementById(id);
 const clock = () => performance.now();
@@ -8,10 +9,10 @@ const video = $("camera");
 const portrait = $("portrait");
 const panel = $("operator");
 const key = "gogwandaemyeon-human-portrait-v1";
-const maxMovement = 20;
-const gaze = new Gaze({ hold: lostMs / 1000, smoothing: .48, deadband: .016 });
+const gaze = new Gaze();
 const audience = new Audience();
-const controls = ["cameraSelect", "mirror", "priority", "zone", "minWidth"];
+const controls = ["cameraSelect", "mirror", "priority", "zone", "minWidth", "portraitMode",
+  "gazeGain", "gazeSmooth", "gazeHold", "gwanRange", "humanRange", "haunt"];
 const errors = {
   NotAllowedError: "카메라 권한을 허용한 뒤 다시 시작해 주세요.",
   NotFoundError: "연결된 카메라가 없습니다. 마우스 시연을 선택할 수 있습니다.",
@@ -24,9 +25,37 @@ let mode = "idle", cameraNote = "연결 전", token = 0, startTimer, noticeTimer
 let busy = false, submittedAt = 0, captureTime = -1, frameAt = 0, requestAt = -Infinity;
 let videoTime = -1, average = 0, lastPanel = -Infinity, lastTick = clock(), lastShift = Infinity;
 let mouseX = null, cameraId = "";
+let gwanDraw, portraitMode, responseFrom = null, heldX = null, movedAt = 0, lastLead = -Infinity;
+
+function settingNumber(id) {
+  const field = $(id);
+  return Math.min(+field.max, Math.max(+field.min, field.valueAsNumber || +field.defaultValue));
+}
+
+function observeGaze(x, now) {
+  if (responseFrom === null || Math.abs(x - responseFrom) >= .014) {
+    const movement = responseFrom === null ? 0 : x - responseFrom;
+    responseFrom = x; movedAt = now; heldX = x;
+    if ($("haunt").checked && Math.abs(movement) > .12 && now - lastLead > 8500) {
+      heldX = Math.max(0, Math.min(1, x + Math.sign(movement) * .012));
+      lastLead = now;
+    }
+  }
+  if (now - movedAt >= ($("haunt").checked ? 55 : 0)) gaze.observe(now - lastLead < 160 ? heldX : responseFrom, now);
+}
 
 function settings() {
   cameraId = $("cameraSelect").value;
+  const choice = $("portraitMode").value;
+  if (choice !== portraitMode) {
+    portraitMode = choice; gaze.reset(); responseFrom = null; lastShift = Infinity;
+    document.body.classList.toggle("gwan-mode", choice === "gwan");
+    $("gwan").hidden = choice !== "gwan";
+    $("startPortraitMode").value = choice;
+    $("portraitTitle").textContent = choice === "gwan" ? "고관대면" : "인물 영정";
+  }
+  gaze.configure({ hold: settingNumber("gazeHold") / 1000, smoothing: settingNumber("gazeSmooth") / 1000,
+    sensitivity: settingNumber("gazeGain"), deadband: .012, returnTime: 1.1 });
   audience.configure({
     zone: Number($("zone").value) / 100,
     minWidth: Number($("minWidth").value) / 100,
@@ -47,7 +76,8 @@ function loadSettings() {
         el.append(new Option("저장된 카메라", cameraId));
         el.value = cameraId;
       } else if (el.type === "checkbox" && typeof stored[id] === "boolean") el.checked = stored[id];
-      else if (typeof stored[id] === "number" || id === "priority" && stored[id] === "nearest") el.value = stored[id];
+      else if (typeof stored[id] === "number" || id === "priority" && ["nearest", "center"].includes(stored[id]) ||
+        id === "portraitMode" && ["gwan", "human"].includes(stored[id])) el.value = stored[id];
     }
   } catch {}
 }
@@ -57,11 +87,15 @@ for (const id of controls) $(id).addEventListener("change", () => {
   try {
     const values = Object.fromEntries(controls.map(name => {
       const el = $(name);
-      return [name, el.type === "checkbox" ? el.checked : el.type === "range" ? Number(el.value) : el.value];
+      return [name, el.type === "checkbox" ? el.checked : ["number", "range"].includes(el.type) ? settingNumber(name) : el.value];
     }));
     localStorage.setItem(key, JSON.stringify(values));
   } catch {}
 });
+$("startPortraitMode").onchange = event => {
+  $("portraitMode").value = event.target.value;
+  $("portraitMode").dispatchEvent(new Event("change"));
+};
 $("zone").addEventListener("input", settings);
 $("minWidth").addEventListener("input", settings);
 loadSettings();
@@ -95,6 +129,7 @@ function stopInput(note = "연결 전") {
   captureTime = videoTime = -1;
   average = 0;
   mouseX = null;
+  responseFrom = null;
   gaze.reset();
   audience.reset();
   $("startCamera").disabled = $("reconnectCamera").disabled = !ready;
@@ -204,7 +239,7 @@ function receive(result, active) {
   ].filter(Boolean);
   cameraNote = `${video.videoWidth}×${video.videoHeight}` + (limitations.length ? ` · ${limitations.join(" · ")}` : "");
   const selected = audience.update(dark || old ? [] : result.faces, result.sourceMs);
-  if (selected) gaze.observe($("mirror").checked ? 1 - selected.x : selected.x, result.sourceMs);
+  if (selected) observeGaze($("mirror").checked ? 1 - selected.x : selected.x, result.sourceMs);
 }
 
 async function analyze(now) {
@@ -248,7 +283,7 @@ function drawPanel(now, position) {
 function loop(now) {
   const dt = (now - lastTick) / 1000;
   lastTick = now;
-  if (mode === "demo" && mouseX !== null) gaze.observe(mouseX, now);
+  if (mode === "demo" && mouseX !== null) observeGaze(mouseX, now);
   if (mode === "camera" && stream && !document.hidden) {
     if (video.currentTime !== videoTime) {
       videoTime = video.currentTime;
@@ -259,9 +294,10 @@ function loop(now) {
     } else analyze(now);
   }
   const position = gaze.step(now, dt);
-  const shift = position * maxMovement;
+  const shift = position * settingNumber(portraitMode === "gwan" ? "gwanRange" : "humanRange");
   if (Math.abs(shift - lastShift) > .02 || shift === 0 && lastShift !== 0) {
-    for (const eye of eyes) eye.draw(shift);
+    if (portraitMode === "gwan") gwanDraw?.(shift);
+    else for (const eye of eyes) eye.draw(shift);
     lastShift = shift;
   }
   if (now - lastPanel > 200) {
@@ -289,7 +325,7 @@ async function fullscreen() {
     noticeTimer = setTimeout(() => $("notice").hidden = true, 4400);
   }
 }
-const reset = () => { gaze.reset(); audience.reset(); };
+const reset = () => { gaze.reset(); audience.reset(); responseFrom = null; };
 $("startCamera").onclick = $("reconnectCamera").onclick = openCamera;
 $("startDemo").onclick = startDemo;
 $("cancelCamera").onclick = $("stopCamera").onclick = () => {
@@ -298,6 +334,8 @@ $("cancelCamera").onclick = $("stopCamera").onclick = () => {
   welcome("카메라 또는 마우스 시연을 선택하세요.");
 };
 $("fullscreen").onclick = fullscreen;
+$("operatorFull").onclick = fullscreen;
+$("operatorDemo").onclick = startDemo;
 $("operatorHandle").onclick = () => showPanel(true);
 $("closeOperator").onclick = () => showPanel(false);
 $("resetGaze").onclick = reset;
@@ -333,9 +371,19 @@ try {
   if (!config.ok) throw new Error("눈 영역 파일을 열 수 없습니다.");
   const calibration = await config.json();
   eyes = calibration.eyes.map(eye => new EyeComposite($(`${eye.id}Eye`), portrait, eye, calibration));
+  try {
+    const original = new Image();
+    original.src = new URL("./assets/gwan_original.png", import.meta.url);
+    gwanDraw = await prepareGwan($("gwan"), original);
+  } catch (error) {
+    for (const id of ["portraitMode", "startPortraitMode"]) $(id).querySelector('[value="gwan"]').disabled = true;
+    $("portraitMode").value = "human";
+    settings();
+    cameraNote = error.message;
+  }
   ready = true;
   $("startCamera").disabled = $("startDemo").disabled = $("reconnectCamera").disabled = false;
-  welcome("중앙에 선 관객 한 명의 움직임을 따라봅니다.");
+  welcome(gwanDraw ? "전시 이미지를 고르고 시작하세요." : "고관대면 이미지를 불러오지 못했습니다. 인물 영정으로 시연할 수 있습니다.");
 } catch {
   welcome(location.protocol === "file:" ? "이 작품을 localhost나 HTTPS 주소에서 열어 주세요." : "영정 파일을 불러오지 못했습니다.");
 }
