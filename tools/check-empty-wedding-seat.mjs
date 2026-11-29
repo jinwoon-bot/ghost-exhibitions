@@ -3,6 +3,8 @@ import {test} from 'node:test';
 import {Sequence,actorForView,actorFrame,calibrationKey,figureGeometry,normalizeSettings,readMedia,seatedWaitMs,validSnapshot} from '../site/works/wedding/empty-seat/core.mjs';
 import {Occupancy, poseVote} from '../site/works/wedding/empty-seat/occupancy.mjs';
 import {analyzePoses} from '../site/works/wedding/empty-seat/pose.mjs';
+import {SeatCalibration} from '../site/works/wedding/empty-seat/calibration.mjs';
+import {buildSeatReference,matchesCamera,seatedSample} from '../site/works/wedding/empty-seat/seat-reference.mjs';
 import {motionTiming,normalizeTiming,rehearsalFrame,rehearsalTimeline,timingDefaults} from '../site/works/wedding/empty-seat/timeline.mjs';
 
 const media = readMedia();
@@ -104,7 +106,8 @@ function scene(type, illumination = 43) {
   const rect = (left, top, right, bottom, value) => {
     for (let y = top; y < bottom; y++) image.fill(value, y * width + left, y * width + right);
   };
-  if (type === 'seated') rect(37, 16, 64, 49, illumination > 20 ? 96 : 37);
+  if (type === 'seated') rect(37, 16, 64, 49, illumination >= 80 ? illumination+48 : illumination > 20 ? 96 : 37);
+  if (type === 'sparse-seated') rect(48,21,52,45,illumination+37);
   if (type === 'bag') rect(43, 36, 57, 46, 93);
   if (type === 'passer') rect(20, 8, 36, 59, 70);
   return {image, width, height};
@@ -113,18 +116,19 @@ function scene(type, illumination = 43) {
 function rig(overrides = {}, illumination = 43) {
   const detector = new Occupancy(normalizeSettings(overrides));
   let t = 0;
-  const feed = (shape, frames, light = illumination, pose, poseFailed=false) => {
+  const feed = (shape, frames, light = illumination, pose, poseFailed=false, occupancyOnly=false) => {
     const {image, width, height} = scene(shape, light);
     let result;
     for (let i = 0; i < frames; i++) {
       t += 125;
       const evidence=typeof pose==='object'?{...pose,at:t}:pose===undefined?null:{at:t,seated:pose};
-      result=detector.sample(image,width,height,t,evidence,poseFailed);
+      result=detector.sample(image,width,height,t,evidence,poseFailed,occupancyOnly);
     }
     return result;
   };
   detector.calibrate();
-  assert.equal(feed('empty', 15).status, 'calibrated');
+  assert.equal(feed('empty', 20).status, 'calibrated');
+  feed.useReference=value=>detector.useReference(value);
   return feed;
 }
 
@@ -277,10 +281,244 @@ test('AI failure background mode is opt-in and still rejects full-region lightin
   const detector=new Occupancy(normalized);
   const image=new Uint8Array(100*60).fill(40);
   detector.calibrate();
-  for(let i=0;i<17;i++)detector.sample(image,100,60,i*125);
+  for(let i=0;i<20;i++)detector.sample(image,100,60,i*125);
   for(let row=11;row<51;row++)image.fill(80,row*100+33,row*100+67);
   let result;
-  for(let i=17;i<50;i++)result=detector.sample(image,100,60,i*125,null,true);
+  for(let i=20;i<50;i++)result=detector.sample(image,100,60,i*125,null,true);
   assert.equal(result.rejection,'uniform-light');
   assert.equal(result.occupied,false);
+});
+
+function frontalPose({x=.5,head,shoulder,hip,knee,foot}){
+  const points=[];
+  for(const [index,px,y] of [[0,x,head],[11,x-.065,shoulder],[12,x+.065,shoulder],
+    [23,x-.05,hip],[24,x+.05,hip],[25,x-.05,knee],[26,x+.05,knee],[27,x-.05,foot],[28,x+.05,foot]]){
+    points[index]={x:px,y,z:0,visibility:.96};
+  }
+  return analyzePoses([points],[],normalizeSettings().roi,false);
+}
+
+test('bright frontal seated visitor with straight projected knee angles and high hip enters, leaves and returns',()=>{
+  const standing=frontalPose({head:.08,shoulder:.18,hip:.38,knee:.58,foot:.85});
+  const sitting=frontalPose({head:.14,shoulder:.223,hip:.413,knee:.479,foot:.57});
+  assert.equal(standing.standing,true);
+  assert.equal(sitting.inChair,true);
+  assert.equal(sitting.reason,'compact-seat');
+  assert.ok((.413-.19)/.66<.36);
+  const feed=rig({},100);
+  assert.equal(feed('empty',20,100).occupied,false);
+  assert.equal(feed('seated',25,100,standing).rejection,'standing');
+  assert.equal(feed('sparse-seated',4,100,sitting).occupied,false);
+  const confirmed=feed('sparse-seated',17,100,sitting);
+  assert.equal(confirmed.occupied,true);
+  assert.ok(confirmed.stableMs>=1000);
+  assert.equal(feed('seated',4,100,standing).occupied,true);
+  assert.equal(feed('seated',13,100,standing).occupied,false);
+  assert.equal(feed('empty',14,100).occupied,false);
+  assert.equal(feed('sparse-seated',22,100,sitting).occupied,true);
+});
+
+test('bright sparse occupancy can pass without pose verification, while centered standing pose still vetoes temporary mode',()=>{
+  const feed=rig({poseFilter:false},100);
+  assert.equal(feed('empty',20,100).occupied,false);
+  assert.equal(feed('passer',25,100).occupied,false);
+  assert.equal(feed('bag',25,100).occupied,false);
+  const occupied=feed('sparse-seated',25,100);
+  assert.equal(occupied.occupied,true,JSON.stringify(occupied));
+  assert.ok(occupied.torso<.15&&occupied.seat<.16);
+  assert.ok(occupied.raw<.58);
+  assert.equal(feed('empty',24,100).occupied,false);
+  const standing=frontalPose({head:.08,shoulder:.18,hip:.38,knee:.58,foot:.85});
+  assert.equal(rig({},100)('seated',30,100,standing,false,true).occupied,false);
+});
+
+test('measured standing height reduction can confirm an ambiguous seated pose',()=>{
+  const standing=frontalPose({head:.08,shoulder:.18,hip:.38,knee:.58,foot:.85});
+  const shorter=frontalPose({head:.17,shoulder:.285,hip:.475,knee:.580,foot:.624});
+  assert.equal(shorter.seated,false);
+  assert.equal(shorter.standing,false);
+  const without=rig({},100);
+  assert.equal(without('sparse-seated',20,100,shorter).rejection,'posture');
+  const feed=rig({},100);
+  assert.equal(feed('seated',10,100,standing).occupied,false);
+  const result=feed('sparse-seated',21,100,shorter);
+  assert.equal(result.method,'height-hybrid');
+  assert.ok(result.heightChange.reduction>.30);
+  assert.equal(result.occupied,true);
+});
+
+const cameraGeometry={width:1280,height:720,roi:calibrationKey(normalizeSettings().roi,false)};
+const cameraViews={
+  high:{seated:[[0,.49,.34],[11,.44,.45],[12,.54,.44]],standing:[[0,.49,.14],[11,.43,.26],[12,.54,.25]]},
+  eye:{seated:[[0,.5,.32],[11,.44,.42],[12,.56,.42],[23,.46,.62],[24,.54,.62],[25,.46,.66]],
+    standing:[[0,.50,.12],[11,.44,.25],[12,.56,.25],[23,.46,.47],[24,.54,.47],[25,.46,.68],[27,.46,.87]]},
+  low:{seated:[[0,.50,.37],[11,.45,.49],[12,.55,.49],[25,.46,.70],[26,.54,.69],[27,.46,.82]],
+    standing:[[0,.5,.13],[11,.45,.24],[12,.55,.24],[25,.46,.62],[26,.54,.62],[27,.46,.86]]},
+  side:{seated:[[0,.47,.30],[11,.46,.44],[23,.45,.62],[25,.58,.68],[27,.60,.79]],
+    standing:[[0,.46,.11],[11,.45,.23],[23,.44,.49],[25,.44,.66],[27,.43,.84]]},
+};
+const pointsFrom=fixture=>Object.assign([],Object.fromEntries(fixture.map(([index,x,y])=>[index,{x,y,visibility:.97,z:0}])));
+const forCamera=(poses,angle='eye',reference=null,roi=normalizeSettings().roi,mirror=false)=>
+  analyzePoses(poses.map(pointsFrom),[],roi,mirror,.52,null,reference,angle);
+const samplesFrom=sample=>Array.from({length:10},(_,index)=>({...sample,at:index*250}));
+function recordedSeat(angle,feed){
+  const poses=cameraViews[angle];
+  const pose=forCamera([poses.seated],angle);
+  const frame=feed('seated',4,100,pose);
+  const sample=seatedSample(pose.primary,frame,normalizeSettings().roi);
+  assert.ok(sample,`registration input missing for ${angle}`);
+  const reference=buildSeatReference(samplesFrom(sample),cameraGeometry);
+  assert.ok(reference,`registration failed for ${angle}`);
+  return {reference,pose,poses,frame};
+}
+
+for(const angle of Object.keys(cameraViews)){
+  test(`adaptive ${angle} camera confirms a seated visitor, rejects standing and confirms departure and return`,()=>{
+    const feed=rig({cameraAngle:angle},100);
+    const {reference,poses}=recordedSeat(angle,feed);
+    feed.useReference(reference);
+    const sitting=forCamera([poses.seated],angle,reference);
+    const standing=forCamera([poses.standing],angle,reference);
+    assert.equal(sitting.inChair,true);
+    assert.equal(feed('empty',20,100,standing).occupied,false);
+    assert.equal(feed('seated',24,100,standing).occupied,false);
+    assert.equal(feed('seated',4,100,sitting).state,'candidate');
+    const confirmed=feed('seated',12,100,sitting);
+    assert.equal(confirmed.state,'seated');
+    assert.equal(confirmed.method,'reference-hybrid');
+    assert.ok(confirmed.referenceScore>=.74);
+    assert.equal(feed('seated',3,100,standing).state,'departing');
+    assert.equal(feed('seated',5,100,sitting).state,'seated');
+    assert.equal(feed('bag',6,100,{present:false}).state,'departing');
+    assert.equal(feed('bag',17,100,{present:false}).occupied,false);
+    assert.equal(feed('seated',12,100,sitting).state,'seated');
+  });
+}
+
+test('an operator-confirmed reference accepts a pose labeled standing and requires a successful seating trial and departure',()=>{
+  const feed=rig({cameraAngle:'eye'},100);
+  const {pose,frame}=recordedSeat('eye',feed);
+  const oldResult={...pose,standing:true,reason:'standing',seated:false};
+  let attached;
+  const wizard=new SeatCalibration(value=>{attached=value;feed.useReference(value);});
+  const settings=normalizeSettings();
+  const observation={frames:true,calibrated:true,roi:settings.roi,geometry:cameraGeometry};
+  wizard.observe(observation,0);
+  wizard.startRecording(0);
+  for(let i=0;i<10;i++)wizard.observe({...observation,pose:{...oldResult,at:i*250},occupancy:frame},i*250);
+  assert.ok(attached);
+  assert.equal(wizard.phase,'trial');
+  assert.equal(wizard.trial,'vacate');
+  wizard.observe({...observation,occupancy:feed('empty',8,100,{present:false})},2700);
+  assert.equal(wizard.trial,'sit');
+  wizard.observe({...observation,pose:oldResult,occupancy:{...frame,entryValid:true,method:'hybrid'}},2800);
+  assert.equal(wizard.trial,'sit');
+  const confirmed=feed('seated',14,100,oldResult);
+  assert.equal(confirmed.method,'reference-hybrid');
+  assert.equal(confirmed.entryValid,true);
+  wizard.observe({...observation,pose:oldResult,occupancy:confirmed},4400);
+  assert.equal(wizard.trial,'leave');
+  wizard.observe({...observation,occupancy:feed('empty',16,100,{present:false})},6500);
+  assert.equal(wizard.trial,'passed');
+  assert.equal(wizard.phase,'trial');
+  wizard.observe({calibrated:false},7000);
+  assert.equal(wizard.phase,'empty');
+  wizard.startRecording(7100);
+  wizard.cancel(true);
+  assert.equal(wizard.phase,'seated');
+  assert.equal(wizard.recordingAt,null);
+  assert.equal(wizard.reference,null);
+});
+
+test('portable profiles validate geometry and strip extra source data',()=>{
+  const {reference}=recordedSeat('side',rig({cameraAngle:'side'},100));
+  const portable=JSON.parse(JSON.stringify(normalizeSettings({cameraAngle:'side',
+    seatReference:{...reference,deviceId:'private',frame:[1],foreground:{...reference.foreground,mask:[1]}},pixels:[1]})));
+  assert.equal(portable.cameraAngle,'side');
+  assert.deepEqual(portable.seatReference,reference);
+  assert.equal(portable.pixels,undefined);
+  assert.equal(matchesCamera(portable.seatReference,cameraGeometry),true);
+  assert.equal(matchesCamera(portable.seatReference,{...cameraGeometry,width:1920,height:1080}),false);
+  assert.equal(normalizeSettings({...portable,mirror:true}).seatReference,null);
+  assert.equal(normalizeSettings({...portable,roi:{...portable.roi,x:.24}}).seatReference,null);
+});
+
+test('target selection retains a calibrated sitter beside a closer and overlapping bystander',()=>{
+  const {reference,poses}=recordedSeat('side',rig({cameraAngle:'side'},100));
+  const bystander=poses.standing.map(([index,x,y])=>[index,x+.08,y]);
+  const combined=forCamera([bystander,poses.seated],'side',reference);
+  assert.equal(combined.people.length,2);
+  assert.ok(combined.primary.referenceMatch>.95);
+  const reversed=forCamera([poses.seated,bystander],'side',reference);
+  assert.deepEqual(reversed.primary.features,combined.primary.features);
+  const feed=rig({cameraAngle:'side'},100);
+  feed.useReference(reference);
+  assert.equal(feed('seated',12,100,combined).state,'seated');
+  const left=forCamera([bystander],'side',reference);
+  assert.equal(feed('seated',4,100,left).state,'departing');
+  assert.equal(feed('seated',17,100,left).occupied,false);
+});
+
+test('adaptive reference tolerates different seated height but rejects bending, bags, shadows and passers',()=>{
+  const feed=rig({cameraAngle:'eye'},100);
+  const {reference,poses}=recordedSeat('eye',feed);
+  feed.useReference(reference);
+  const shorter=poses.seated.map(([index,x,y])=>[index,x,index===0||index===11||index===12?y+.07:y]);
+  const bent=[[0,.60,.39],[11,.52,.37],[12,.65,.41],[23,.48,.47],[24,.55,.47],[25,.51,.68],[27,.52,.88]];
+  const passer=poses.standing.map(([index,x,y])=>[index,x-.27,y]);
+  assert.equal(feed('bag',20,100,{present:false}).occupied,false);
+  assert.equal(feed('seated',20,100,{present:false}).occupied,false);
+  assert.equal(feed('passer',22,100,forCamera([passer],'eye',reference)).occupied,false);
+  assert.equal(feed('seated',22,100,forCamera([bent],'eye',reference)).occupied,false);
+  assert.equal(feed('seated',22,100,forCamera([shorter],'eye',reference)).occupied,true);
+});
+
+test('background learning reports occupied, dark, flicker, movement and invalid regions, then allows a fresh calibration',()=>{
+  const detector=new Occupancy(normalizeSettings());
+  function end(make,pose){
+    detector.calibrate();
+    let result;
+    for(let frame=0;frame<20;frame++){
+      const at=frame*125;
+      const {image,width,height}=make(frame);
+      result=detector.sample(image,width,height,at,pose?{...pose,at}:null);
+      if(result.status!=='calibrating')return result;
+    }
+    return result;
+  }
+  assert.equal(end(()=>scene('empty',100),{inChair:true,present:true}).status,'calibration-occupied');
+  assert.equal(end(()=>scene('empty',0)).status,'calibration-dark');
+  assert.equal(end(frame=>scene('empty',frame%2?100:125)).status,'calibration-light');
+  assert.equal(end(frame=>{
+    const source=scene('empty',100);
+    for(let row=11;row<51;row++)source.image.fill(155,row*100+(frame%2?33:50),row*100+(frame%2?50:67));
+    return source;
+  }).status,'calibration-motion');
+  assert.equal(end(()=>({width:4,height:4,image:new Uint8Array(16).fill(100)})).status,'calibration-roi');
+  const clean=end(()=>scene('empty',100));
+  assert.equal(clean.status,'calibrated');
+  assert.equal(clean.baselineNoise,0);
+});
+
+test('a persistent physical camera view change clears calibration, while a brief projector flicker does not',()=>{
+  const detector=new Occupancy(normalizeSettings());
+  function view(offset){
+    const frame=scene('empty',100);
+    for(let row=0;row<frame.height;row++)for(let x=0;x<frame.width;x++)frame.image[row*frame.width+x]=(Math.floor(x/8)+offset)%2?80:148;
+    return frame.image;
+  }
+  const take=(image,index)=>detector.sample(image,100,60,index*125,{at:index*125,present:false});
+  detector.calibrate();
+  let result;
+  for(let index=0;index<20;index++)result=take(view(0),index);
+  assert.equal(result.status,'calibrated');
+  const flash=view(0).map(value=>value+30);
+  assert.equal(take(flash,20).status,'exposure');
+  assert.notEqual(take(view(0),21).status,'uncalibrated');
+  for(let index=22;index<50;index++){
+    result=take(view(1),index);
+    if(result.status==='calibration-stale')break;
+  }
+  assert.equal(result.status,'calibration-stale');
+  assert.equal(take(view(1),51).status,'uncalibrated');
 });

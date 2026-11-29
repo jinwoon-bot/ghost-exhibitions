@@ -24,7 +24,7 @@
         <div class="camera-frame" id="camera-frame">
           <video id="camera" muted playsinline aria-label="운영자용 카메라 화면"></video>
           <canvas id="pose-overlay" aria-hidden="true" hidden></canvas>
-          <div id="roi-box" aria-hidden="true"></div>
+          <div id="roi-box"><button type="button" id="roi-resize" aria-label="의자 영역 크기 조절" title="의자 영역 크기 조절"></button></div>
           <p id="camera-placeholder">카메라를 시작해 의자 위치를 맞추세요.</p>
           <span id="detection-state" class="camera-signal" data-level="red" role="status">카메라 대기</span>
         </div>
@@ -32,8 +32,11 @@
           <label>카메라 <select id="device"><option value="">기본 카메라</option></select></label>
           <label>요청 영상 모드 <select id="quality"><option value="auto">자동 · HD, SD 순</option><option value="hd">HD · 720p / 30 fps</option><option value="sd">SD · 480p / 15 fps</option><option value="native">장치 기본값</option></select></label>
         </div>
-        <div class="button-row"><button id="camera-start" class="primary">카메라 시작</button><button id="camera-stop" disabled>중지</button><button id="calibrate" disabled>빈 의자 보정</button></div>
+        <div class="button-row"><button id="camera-start" class="primary">카메라 시작</button><button id="camera-stop" disabled>중지</button><button id="calibrate" disabled>빈 의자 보정 시작</button></div>
         <p id="camera-message" class="muted" role="status">카메라 원본 영상은 저장되지 않습니다.</p>
+        <div class="button-row"><button id="test-seated" aria-pressed="false" title="Test Seated Detection">착석 감지 테스트</button><label class="check-inline"><input type="checkbox" id="occupancy-only"> 임시 점유 전용 모드</label></div>
+        <p id="seated-test-result" class="muted" role="status" hidden></p>
+        <p id="occupancy-warning" class="notice" role="status" hidden>점유만으로는 사람과 가방·그림자를 혼동할 수 있습니다. 시험 중 투사는 차단됩니다.</p>
         <dl class="metrics live-metrics">
           <div><dt>요청 / 장치 설정</dt><dd id="camera-format">–</dd></div>
           <div><dt>수신 / 자세 분석 FPS</dt><dd id="measured-fps">–</dd></div>
@@ -49,18 +52,28 @@
           <div><dt>관절 추론</dt><dd id="diag-pose">–</dd></div><div><dt>의자 영역</dt><dd id="diag-roi">–</dd></div>
           <div><dt>착석 자세</dt><dd id="diag-seated">–</dd></div><div><dt>현재 판정 방식</dt><dd id="diag-method">–</dd></div>
           <div><dt>의자 점유</dt><dd id="diag-occupied">–</dd></div><div><dt>판정 근거</dt><dd id="diag-reason">–</dd></div>
+          <div><dt>빈 의자 보정</dt><dd id="diag-calibrated">–</dd></div><div><dt>착석 자세 신뢰도</dt><dd id="diag-pose-seat">–</dd></div>
+          <div><dt>점유 점수 / 기준</dt><dd id="diag-fusion">–</dd></div><div><dt>연속 점유 시간 / 기준</dt><dd id="diag-stable">–</dd></div>
+          <div><dt>자동 시작 허용</dt><dd id="diag-auto">–</dd></div><div><dt>시작 차단 사유</dt><dd id="diag-auto-block">–</dd></div>
+          <div><dt>전경 · 몸통 · 좌면 · 세로</dt><dd id="diag-foreground">–</dd></div><div><dt>기립 대비 높이 변화</dt><dd id="diag-height-change">–</dd></div>
+          <div><dt>착석 기준 / 유사도</dt><dd id="diag-reference">–</dd></div><div><dt>센서 최종 상태</dt><dd id="diag-sensor">–</dd></div>
+          <div><dt>영상 준비</dt><dd id="diag-media">–</dd></div><div><dt>실제 장면</dt><dd id="diag-scene">–</dd></div>
         </dl>
         <div id="roi-settings" class="camera-settings">
           <div class="section-head"><h3>카메라와 AI 설정</h3><button id="pose-retry">AI 다시 시작</button></div>
-          <p class="muted">프리뷰에서 앉은 관객의 머리부터 무릎까지 사각형으로 드래그하세요. 의자를 비우고 다시 보정하세요.</p>
+          <p class="muted">카메라 화면에서 의자와 앉은 사람이 있을 자리를 사각형으로 지정하세요. 모서리 손잡이나 숫자로 크기를 조절할 수 있습니다.</p>
           <div class="fields four" id="roi-fields"></div>
           <div class="fields two" id="detect-fields"></div>
+          <button id="easy-seated" title="Easy Seated Detection">쉬운 착석 감지 · Easy Seated Detection</button>
+          <label>카메라 각도 힌트<select id="camera-angle"><option value="auto">자동</option><option value="high">하이앵글</option><option value="eye">눈높이</option><option value="low">로우앵글</option><option value="side">측면</option></select></label>
           <div class="check-row"><label><input id="mirror" type="checkbox"> 화면 좌우 반전</label><label><input id="pose-filter" type="checkbox"> 자세 확인 사용</label><label><input id="dim-fallback" type="checkbox"> 저조도에서 배경 감지 보조</label><label><input id="ai-fallback" type="checkbox"> AI 오류 시 배경 감지 허용</label></div>
         </div>
         <div class="calibration-wizard">
-          <div class="section-head"><h3>의자 보정 마법사</h3><span id="wizard-count" class="badge">1 / 7</span></div>
+          <div class="section-head"><h3>3단계 의자 보정</h3><span id="wizard-count" class="badge">1 / 3</span></div>
           <p id="wizard-step" class="muted" role="status">카메라를 선택하고 시작하세요.</p>
-          <div class="button-row"><button id="wizard-back">이전</button><button id="wizard-next">다음</button><button id="wizard-saved" hidden>저장한 착석 기준 확인</button><button id="wizard-reset">처음부터</button></div>
+          <div class="button-row"><button id="wizard-register" disabled>현재 착석 상태 등록</button><button id="wizard-restore" hidden>저장한 착석 기준 시험</button><button id="wizard-cancel">취소</button><button id="wizard-reset">빈 의자부터 다시 보정</button></div>
+          <label>보정 프로필 이름<input id="wizard-name" type="text" maxlength="40" placeholder="예: 전시장 A · 측면"></label>
+          <button id="wizard-save" disabled>보정 저장</button>
         </div>
       </section>
 

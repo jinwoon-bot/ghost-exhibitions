@@ -1,12 +1,12 @@
-import {actorForView,actors,clamp,defaults,figureGeometry,normalizeSettings,settingsKey} from './core.mjs';
+import {actorForView,actors,clamp,defaults,easySeatedDetection,figureGeometry,normalizeSettings,settingsKey} from './core.mjs';
 import {motionTiming,phaseLabels,rehearsalFrame,rehearsalTimeline,timingDefaults,timingFields} from './timeline.mjs';
 
 const names={mongdal:'몽달귀신',songaksi:'손각시'};
 const profileKey=`${settingsKey}:profiles`;
-const profileNames=['기존 설정','암실 · 의자 스포트라이트','저화질 웹캠','수동 리허설'];
+const profileNames=['기존 설정','암실 · 의자 스포트라이트','저화질 웹캠','수동 리허설','Easy Seated Detection'];
 const profiles=[{}, {enter:.60,exit:.29,enterMs:1200,exitMs:1500,lowLight:.72,poseMin:.50},
-  {quality:'sd',enterMs:1500,exitMs:1700,lowLight:.69,poseMin:.48}, {}].map((value,i)=>({name:profileNames[i],
-  settings:normalizeSettings({...defaults,...value}),operation:i===3?'manual':'auto'}));
+  {quality:'sd',enterMs:1500,exitMs:1700,lowLight:.69,poseMin:.48}, {}, easySeatedDetection].map((value,i)=>({name:profileNames[i],
+  settings:i===4?value:normalizeSettings({...defaults,...value}),detectionOnly:i===4,operation:i===3?'manual':'auto'}));
 const layoutFields=[['x','가로 위치',3,97,.5,'%'],['y','세로 위치',4,96,.5,'%'],
   ['scale','크기',10,100,1,'%'],['brightness','밝기',15,100,1,'%'],['opacity','불투명도',0,100,1,'%']];
 const seconds=ms=>`${(ms/1000).toFixed(1)}초`;
@@ -174,19 +174,23 @@ export function createDirector(node,media,{getSettings,update,applyProfile,opera
     node('profiles').value=String(selected);
   }
   bind('profile-load',()=>{const selected=[...profiles,...custom][+node('profiles').value];
-    if(!selected)return;applyProfile(selected.settings,selected.operation);node('profile-status').textContent=`${selected.name} 불러옴`;});
-  bind('profile-save',()=>{
-    const name=node('profile-name').value.trim();
-    if(!name||profileNames.includes(name)){node('profile-status').textContent='기본 프로필과 다른 이름을 입력하세요.';return;}
-    const profile={name,settings:normalizeSettings(getSettings()),operation:operation()};
+    if(!selected)return;
+    if(selected.detectionOnly)update({...getSettings(),...selected.settings});
+    else applyProfile(selected.settings,selected.operation);
+    node('profile-status').textContent=`${selected.name} 불러옴`;});
+  function saveProfile(name,value=getSettings()){
+    if(!name||name.length>40||profileNames.includes(name)){node('profile-status').textContent='기본 프로필과 다른 이름을 입력하세요.';return false;}
+    const profile={name,settings:normalizeSettings(value),operation:operation()};
     const index=custom.findIndex(item=>item.name===name);
-    if(index<0&&custom.length>=20){node('profile-status').textContent='사용자 프로필은 최대 20개입니다.';return;}
+    if(index<0&&custom.length>=20){node('profile-status').textContent='사용자 프로필은 최대 20개입니다.';return false;}
     const next=[...custom];if(index<0)next.push(profile);else next[index]=profile;
     try{localStorage.setItem(profileKey,JSON.stringify(next));}
-    catch{node('profile-status').textContent='이 브라우저에서 프로필을 저장할 수 없습니다.';return;}
+    catch{node('profile-status').textContent='이 브라우저에서 프로필을 저장할 수 없습니다.';return false;}
     custom=next;listProfiles(profiles.length+(index<0?custom.length-1:index));node('profile-status').textContent=`${name} 저장됨`;
-  });
+    return true;
+  }
+  bind('profile-save',()=>saveProfile(node('profile-name').value.trim()));
   listProfiles();
-  return {sync,stop,simulating:()=>active,presentation(){updatePlayerClock();const settings=getSettings();
+  return {sync,stop,saveProfile,simulating:()=>active,presentation(){updatePlayerClock();const settings=getSettings();
     return {view:viewField.value,guide:editing,timing:settings.timing,playback:active?{...rehearsalFrame(timeline,position,`preview-${playbackId}`),paused}:null};}};
 }

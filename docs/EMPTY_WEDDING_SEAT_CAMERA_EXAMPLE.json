@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "settings": {
+    "cameraAngle": "high",
+    "quality": "auto",
+    "mirror": false,
+    "roi": { "x": 0.32, "y": 0.19, "w": 0.36, "h": 0.66 },
+    "enter": 0.58,
+    "exit": 0.31,
+    "enterMs": 1000,
+    "exitMs": 1400,
+    "lowLight": 0.55,
+    "poseFilter": true,
+    "poseMin": 0.52,
+    "dimFallback": true,
+    "aiFallback": false,
+    "seatReference": null
+  }
+}

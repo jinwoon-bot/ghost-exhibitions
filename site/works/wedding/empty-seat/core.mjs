@@ -1,4 +1,5 @@
 import {actorOffset,clipRates,motionTiming,normalizeTiming,phaseLengths,timingDefaults} from './timeline.mjs';
+import {cameraAngles,normalizeSeatReference} from './seat-reference.mjs';
 
 export const actors = ['mongdal', 'songaksi'];
 export const clipKinds = ['reveal', 'lean', 'breath_loop'];
@@ -10,10 +11,11 @@ export const staleMs = 2500;
 export const seatedWaitMs = 2000;
 export const now = () => performance.timeOrigin + performance.now();
 export const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
+export const easySeatedDetection = Object.freeze({enter:.48,exit:.25,enterMs:900,poseMin:.45});
 
 export const defaults = Object.freeze({
   roi: {x: .33, y: .19, w: .34, h: .66}, mirror: false,
-  enter: .58, exit: .31, enterMs: 1000, exitMs: 1100, lowLight: .55,
+  enter: .58, exit: .31, enterMs: 1000, exitMs: 1400, lowLight: .55,
   quality: 'auto', poseFilter: true, poseMin: .52, dimFallback: true, swap: false,
   layout: {
     dual: {mongdal: {x: 25, y: 50, scale: 92, brightness: 100}, songaksi: {x: 75, y: 50, scale: 92, brightness: 100}},
@@ -49,7 +51,8 @@ export function normalizeSettings(input) {
     signature.aspect>=.35 && signature.aspect<=4 && signature.roi===calibrationKey(roi,data.mirror===true) ?
     {x:signature.x,y:signature.y,torso:signature.torso,aspect:signature.aspect,roi:signature.roi,basis:signature.basis==='upper'?'upper':'hip'} : null;
   return {
-    roi,seatSignature,timing:normalizeTiming(data.timing),
+    roi,seatSignature,seatReference:normalizeSeatReference(data.seatReference,calibrationKey(roi,data.mirror===true)),
+    cameraAngle:cameraAngles.includes(data.cameraAngle)?data.cameraAngle:'auto',timing:normalizeTiming(data.timing),
     mirror: data.mirror === true, enter, exit: Math.min(enter - .08, bounded(data.exit, defaults.exit, .10, .72)),
     enterMs: bounded(data.enterMs, defaults.enterMs, 300, 3500),
     exitMs: bounded(data.exitMs, defaults.exitMs, 350, 3500),
