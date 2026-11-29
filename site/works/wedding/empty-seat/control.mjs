@@ -1,9 +1,10 @@
 import {CameraInput} from './camera.mjs';
-import {Occupancy, poseVote} from './occupancy.mjs';
+import {Occupancy, sensorGraceMs} from './occupancy.mjs';
+import {analyzePoses, drawPose} from './pose.mjs';
 import {Sequence, clamp, defaults, heartbeatMs, normalizeSettings, now, settingsKey, snapshotKey, staleMs, visiblePhase} from './core.mjs';
-import {verifyMedia} from './projection.mjs';
+import {runProjection, verifyMedia} from './projection.mjs';
 
-const modes = {auto: '자동 감지', manual: '수동 조작', once: '1회 재생'};
+const modes = {auto: '실제 카메라 · 자동 감지', manual: '수동 테스트 · AI 판정과 별도'};
 const phases = {idle: '대기', candidate: '착석 확인', seated_wait: '착석 후 2초 대기', appearing: '등장',
   revealing: '얼굴 공개', gazing: '응시', leaning: '안쪽으로 기울임', holding: '호흡 · 착석 유지', exiting: '퇴장'};
 const formats = {hd: '720p/30', sd: '480p/15', native: '장치 기본값'};
@@ -11,12 +12,16 @@ const messages = {
   uncalibrated: '의자 영역을 맞춘 다음 빈 의자를 보정하세요.', calibrated: '빈 의자 보정 완료 · 자동 감지 중',
   'calibration-dark': '빈 의자에서 충분한 영상 신호가 없습니다. 의자 조명을 밝히고 다시 보정하세요.',
   'calibration-motion': '보정 중 영상이 크게 바뀌었습니다. 의자를 비운 상태에서 다시 보정하세요.',
+  'calibration-occupied': '의자에서 착석 자세가 감지됐습니다. 사람이 일어난 뒤 다시 보정하세요.',
   'dim-fallback': '저조도 간이 감지 중 · 가방이나 다른 물체를 사람과 혼동할 수 있습니다.',
   dark: '의자 영상이 너무 어둡습니다. 자동 감지를 보류합니다.',
   exposure: '조명이 크게 바뀌었습니다. 자동 감지를 보류합니다.',
   'pose-wait': '착석 자세 확인 중 · 머리, 엉덩이, 무릎이 카메라에 보이게 배치하세요.',
-  tracking: '자동 감지 중',
+  hybrid:'자세와 의자 점유를 함께 확인 중', background:'의자 배경 감지 중 · 자세 분석 꺼짐',
 };
+const poseReasons={outside:'의자 영역 밖',torso:'상체 자세 불충분',standing:'착석 자세 아님',legs:'무릎 또는 발목 가시도 부족',partial:'관절 가시도 부족'};
+const formatPercent=value=>Number.isFinite(value)?`${Math.round(value*100)}%`:'–';
+const formatMs=value=>Number.isFinite(value)?`${Math.round(value)} ms`:'–';
 
 const currentSettings = () => {
   try { return normalizeSettings(JSON.parse(localStorage.getItem(settingsKey))); }
@@ -56,16 +61,24 @@ export function runControl(media, channel) {
   const projectorButtons = [...root.querySelectorAll('[data-view]')];
   let settings = currentSettings();
   const occupancy = new Occupancy(settings);
-  let revision = crypto.randomUUID(), permitOutput = false, ownsControl = false, useStills = false;
-  let cameraWanted = false, cameraStatus = 'off', seen = null, cameraInfo = {}, notice = '', lastCapture = -Infinity, connectedAt = 0;
+  let revision = crypto.randomUUID(), permitOutput = false, ownsControl = false, useStills = false, operation='auto';
+  let cameraWanted = false, cameraStatus = 'off', seen = null, cameraInfo = {}, notice = '', lastCapture = -Infinity, connectedAt = 0, captureSize='';
   let poseWorker, poseReady = false, poseBusy = false, poseState = '', poseResult, poseErrors = 0, lastPose = -Infinity;
-  let releaseControl, frameLost = false, disconnectTimer, manualInhibit = false, restartAt = null, cameraCalibrated = false;
+  let poseTimes=[], poseRestarts=0, departureAt=-Infinity;
+  let releaseControl, frameLost = false, cameraFaultAt=null, disconnectTimer, manualInhibit = false, restartAt = null, cameraCalibrated = false;
   let lastSnapshotAt = -Infinity, lastMediaError = '', preservedWarning = '', framerate = 0, screenWindowId = 0;
   const sequence = new Sequence(state => {
     record(phases[state.phase]);
     renderState();
     publish();
   });
+
+  runProjection('dual',media,new BroadcastChannel(snapshotKey),{root:node('operator-preview'),monitor:true,onStatus:({assets,errors})=>{
+    node('asset-mongdal').textContent=assets[0];
+    node('asset-songaksi').textContent=assets[1];
+    node('preview-error').hidden=errors.length===0;
+    node('preview-error').textContent=errors.join(' · ');
+  }});
 
   function record(text) {
     const entry = document.createElement('li');
@@ -91,9 +104,12 @@ export function runControl(media, channel) {
     phase.textContent = sequence.blackout ? '암전' : phases[sequence.state.phase];
     phase.dataset.active = String(visiblePhase(sequence.state.phase));
     phase.dataset.blackout = String(sequence.blackout);
-    node('mode').textContent = modes[sequence.mode];
-    const canStart = (permitOutput || useStills) && !sequence.blackout;
+    node('preview-phase').textContent=phase.textContent;
+    node('mode').textContent = modes[operation];
+    const canStart = operation==='manual' && (permitOutput || useStills) && !sequence.blackout;
     for (const id of ['seat', 'once', 'restart']) node(id).disabled = !canStart;
+    node('leave').disabled=operation!=='manual';
+    node('preview-option').hidden=operation!=='manual';
   }
 
   function blackout() {
@@ -118,12 +134,25 @@ export function runControl(media, channel) {
   }
 
   function manual(mode) {
-    if ((!permitOutput && !useStills) || sequence.blackout) return;
+    if (operation!=='manual' || (!permitOutput && !useStills) || sequence.blackout) return;
     manualInhibit = true;
     if (!sequence.seat(now(), mode) && visiblePhase(sequence.state.phase)) {
       sequence.mode = mode;
       renderState();
     }
+  }
+
+  function setOperation(value) {
+    if(value===operation)return;
+    operation=value;
+    useStills=false;
+    node('preview').checked=false;
+    restartAt=null;
+    manualInhibit=Boolean(seen?.occupied || seen?.candidate);
+    sequence.leave(now());
+    record(modes[operation]);
+    renderState();
+    publish();
   }
 
   async function listCameras() {
@@ -147,6 +176,7 @@ export function runControl(media, channel) {
     poseState = '';
     poseErrors = 0;
     lastPose = -Infinity;
+    poseTimes=[];
   }
 
   function startPose() {
@@ -169,7 +199,11 @@ export function runControl(media, channel) {
         if (data.type === 'pose' || data.type === 'frame-error') poseBusy = false;
         if (data.type === 'pose') {
           poseErrors = 0;
-          poseResult = data.poses.length ? {at: data.source, seated: poseVote(data.poses, settings.roi, settings.mirror)} : null;
+          const received=performance.now();
+          if(Number.isFinite(data.inferenceMs))poseTimes.push(received);
+          poseTimes=poseTimes.filter(time=>received-time<2200);
+          poseResult={...analyzePoses(data.poses,data.worlds,settings.roi,settings.mirror,settings.poseMin),at:data.source,
+            inferenceMs:data.inferenceMs, latencyMs:received-data.source,unusable:data.unusable};
         }
       };
       worker.postMessage({type: 'init'});
@@ -177,7 +211,8 @@ export function runControl(media, channel) {
   }
 
   async function samplePose(time) {
-    if (!poseReady || poseBusy || time - lastPose < 240 || document.hidden) return;
+    if (poseBusy && time-lastPose>2000 && poseRestarts<1) { poseRestarts++;startPose();return; }
+    if (!poseReady || poseBusy || time - lastPose < 200) return;
     poseBusy = true;
     lastPose = time;
     const worker = poseWorker;
@@ -195,6 +230,7 @@ export function runControl(media, channel) {
   }
 
   function reportCamera(info) {
+    const recoverable = info.status==='lost' || (cameraFaultAt!==null && ['live','requesting'].includes(info.status));
     cameraStatus = info.status;
     cameraInfo = info;
     notice = info.message ?? '';
@@ -208,10 +244,15 @@ export function runControl(media, channel) {
     frameLost = false;
     framerate = 0;
     lastCapture = -Infinity;
+    captureSize='';
     cameraCalibrated = false;
     occupancy.invalidate();
     canvas.width = canvas.height = 1;
-    ignoreAuto();
+    if (recoverable) {
+      cameraFaultAt??=performance.now();
+      if(seen)seen={...seen,suspended:true,entryValid:false};
+    } else { cameraFaultAt=null;ignoreAuto(); }
+    poseRestarts=0;
     if (info.status === 'live') {
       connectedAt = performance.now();
       const ratio = (info.actual.width || video.videoWidth) / (info.actual.height || video.videoHeight);
@@ -225,19 +266,19 @@ export function runControl(media, channel) {
   }
 
   function diagnose(result) {
-    if (['calibration-dark', 'calibration-motion'].includes(result.status)) preservedWarning = messages[result.status];
+    if (['calibration-dark', 'calibration-motion','calibration-occupied'].includes(result.status)) preservedWarning = messages[result.status];
     if (result.status === 'calibrated') { cameraCalibrated = true; preservedWarning = ''; record(messages.calibrated); }
     if (!seen?.occupied && result.occupied) record('착석 확인');
-    if (seen?.occupied && !result.occupied) record('이탈 확인');
+    if (seen?.occupied && !result.occupied && result.departed) { departureAt=performance.now();record('이탈 확인'); }
     seen = result;
-    if (!result.occupied && !result.suspended) manualInhibit = false;
+    if (result.departed || (Number.isFinite(result.raw) && result.raw<.10 && result.score<.13 && !result.occupied && !poseResult?.seated)) manualInhibit=false;
     applyAuto();
   }
 
   function applyAuto() {
-    if (sequence.mode !== 'auto' || sequence.blackout || !seen || (!permitOutput && !useStills)) return;
-    if (seen.suspended) {
-      if (!seen.occupied || sequence.state.phase === 'seated_wait') sequence.leave(now());
+    if (operation!=='auto' || sequence.mode !== 'auto' || sequence.blackout || !seen || !permitOutput) return;
+    if (seen.suspended || cameraFaultAt!==null) {
+      if (!seen.occupied && cameraFaultAt===null) sequence.leave(now());
       return;
     }
     if (manualInhibit) return;
@@ -251,11 +292,17 @@ export function runControl(media, channel) {
   const camera = new CameraInput(video, reportCamera, time => {
     if (time - lastCapture < 105 || video.videoWidth < 1) return;
     lastCapture = time;
+    const size=`${video.videoWidth}×${video.videoHeight}`;
+    if (captureSize && size!==captureSize) {
+      occupancy.invalidate();cameraCalibrated=false;poseResult=null;ignoreAuto();
+      frame.style.aspectRatio=String(video.videoWidth/video.videoHeight);
+      record('카메라 해상도 변경 · 빈 의자 재보정 필요');
+    }
+    captureSize=size;
     if (frameLost) {
       frameLost = false;
-      occupancy.invalidate();
-      cameraCalibrated = false;
-      record('영상 복구 · 빈 의자 재보정 필요');
+      cameraFaultAt=null;
+      record('영상 프레임 수신 복구');
     }
     const height = Math.max(40, Math.round(160 * video.videoHeight / video.videoWidth));
     if (canvas.width !== 160 || canvas.height !== height) { canvas.width = 160; canvas.height = height; }
@@ -265,8 +312,12 @@ export function runControl(media, channel) {
     const luma = new Uint8Array(160 * height);
     for (let i = 0, k = 0; i < luma.length; i++, k += 4) luma[i] = (77 * rgba[k] + 150 * rgba[k + 1] + 29 * rgba[k + 2]) >> 8;
     const result = occupancy.sample(luma, 160, height, time, poseResult);
-    if (result) diagnose(result);
-    if ((cameraCalibrated || result?.status === 'calibrating') && settings.poseFilter) samplePose(time);
+    if(result?.status==='uncalibrated' && cameraCalibrated){cameraCalibrated=false;record('카메라 영상 크기 변경 · 재보정 필요');}
+    if (result && (cameraFaultAt===null || result.status==='calibrated')) {
+      cameraFaultAt=null;
+      diagnose(result);
+    }
+    if (settings.poseFilter) samplePose(time);
   });
 
   function beginCamera() {
@@ -276,21 +327,38 @@ export function runControl(media, channel) {
 
   function displayCamera() {
     const cameraMessage = node('camera-message');
-    framerate = camera.fps();
+    framerate = performance.now()-camera.lastFrame<1600 ? camera.fps() : 0;
     if (cameraStatus === 'live') {
       const {requested, actual, label} = cameraInfo;
-      node('camera-format').textContent = `${requested.map(key => formats[key]).join(' → ')} / ${actual.width ?? '?'}×${actual.height ?? '?'} · ${actual.frameRate ?? '?'} fps 장치 · ${framerate ? framerate.toFixed(1) : '–'} fps 실측`;
+      node('camera-format').textContent = `${requested.map(key => formats[key]).join(' → ')} / ${captureSize||`${actual.width??'?'}×${actual.height??'?'}`} · ${actual.frameRate ?? '–'} fps`;
       const status = frameLost ? '영상 프레임이 멈췄습니다. 자동 감지를 중지했습니다.' : preservedWarning ||
         (seen?.status === 'calibrating' ? `빈 의자 보정 중 · ${Math.round(seen.progress * 100)}%` : messages[seen?.status] ?? messages.uncalibrated);
       const fpsMessage = framerate > 0 && framerate < 9 ? ' · 저속 카메라' : '';
-      cameraMessage.textContent = [label, status + fpsMessage, poseState].filter(Boolean).join(' · ');
+      const reason=poseReasons[seen?.poseReason];
+      cameraMessage.textContent = [label, status + fpsMessage, reason, poseState].filter(Boolean).join(' · ');
     } else {
       node('camera-format').textContent = '–';
       cameraMessage.textContent = notice || (cameraStatus === 'requesting' ? '브라우저 카메라 권한을 기다리는 중입니다.' : '카메라 원본 영상은 저장되지 않습니다.');
     }
-    node('confidence').textContent = seen ? `${Math.round(seen.score * 100)}%` : '–';
+    const currentPose=poseResult && performance.now()-poseResult.at<850 ? poseResult:null;
+    const currentTime=performance.now();
+    poseTimes=poseTimes.filter(time=>currentTime-time<2200);
+    const inferenceFps=poseTimes.length>1?1000*(poseTimes.length-1)/(poseTimes.at(-1)-poseTimes[0]):null;
+    node('measured-fps').textContent=`${framerate?framerate.toFixed(1):'–'} / ${inferenceFps?.toFixed(1)??'–'}`;
+    node('inference-time').textContent=`${formatMs(currentPose?.inferenceMs)} / ${formatMs(currentPose?.latencyMs)}`;
+    node('pose-confidence').textContent=formatPercent(currentPose?.confidence);
+    node('confidence').textContent = `${formatPercent(seen?.raw)} / ${Number.isFinite(seen?.raw)?formatPercent(seen.score):'–'}`;
     node('confidence-meter').value = seen?.score ?? 0;
-    node('brightness').textContent = seen ? `${seen.brightness.toFixed(1)} / 255` : '–';
+    node('brightness').textContent = `${seen?seen.brightness.toFixed(1):'–'} / ${cameraCalibrated?'보정 완료':seen?.status==='calibrating'?'보정 중':'보정 필요'}`;
+    const signal=node('detection-state');
+    const [label,level]=seen?.persistent?['감지 불가 · 조명 확인','red'] :
+      frameLost||cameraFaultAt!==null||seen?.suspended ? ['감지 일시 불확실','yellow'] : cameraStatus==='error'||cameraStatus==='lost' ? ['카메라 오류','red'] : cameraStatus!=='live' ? ['카메라 대기','red'] :
+      !seen?.occupied && currentTime-departureAt<1500?['이탈 확인','red'] :
+      seen?.occupied ? (seen.entryValid?['착석 확인','green']:['이탈 확인 중','yellow']) : seen?.candidate?['착석 가능성 확인 중','yellow'] :
+      currentPose?.present?['사람 감지 · 착석 미확인','yellow'] : currentPose && !currentPose.unusable ? ['사람 감지 없음','red'] : ['유효 착석 없음','red'];
+    if(signal.textContent!==label)signal.textContent=label;
+    signal.dataset.level=level;
+    if(node('debug').checked)drawPose(node('pose-overlay'),currentPose,level==='green'?'#a0f2ab':level==='yellow'?'#ffd280':'#f9a1a1');
   }
 
   function drawRoi(roi = settings.roi) {
@@ -306,6 +374,7 @@ export function runControl(media, channel) {
       occupancy.invalidate();
       cameraCalibrated = false;
       preservedWarning = '';
+      poseResult=null;
       ignoreAuto();
     }
     try { localStorage.setItem(settingsKey, JSON.stringify(settings)); } catch { /* Current tab still operates. */ }
@@ -316,7 +385,8 @@ export function runControl(media, channel) {
   const roiFields = fields(node('roi-fields'), [['x','왼쪽',0,1,.01], ['y','위쪽',0,1,.01],
     ['w','너비',.15,1,.01], ['h','높이',.15,1,.01]], (key, value) => updateSettings({...settings, roi: {...settings.roi, [key]: value}}, true));
   const detectFields = fields(node('detect-fields'), [['enter','착석 기준',.3,.9,.01], ['exit','이탈 기준',.1,.72,.01],
-    ['enterMs','착석 확인 (ms)',300,3500,50], ['exitMs','이탈 확인 (ms)',350,3500,50], ['lowLight','저조도 민감도',0,1,.05]],
+    ['enterMs','착석 확인 (ms)',300,3500,50], ['exitMs','이탈 확인 (ms)',350,3500,50], ['lowLight','저조도 민감도',0,1,.05],
+    ['poseMin','최소 관절 가시도',.4,.86,.01]],
   (key, value) => updateSettings({...settings, [key]: value}));
   const layoutView = node('layout-view'), layoutActor = node('layout-actor');
   const layoutFields = fields(node('layout-fields'), [['x','가로 중심 (%)',3,97,1], ['y','세로 중심 (%)',4,96,1],
@@ -330,6 +400,7 @@ export function runControl(media, channel) {
     node('quality').value = settings.quality;
     node('mirror').checked = settings.mirror;
     node('pose-filter').checked = settings.poseFilter;
+    node('dim-fallback').checked = settings.dimFallback;
     node('swap').checked = settings.swap;
     video.classList.toggle('mirror', settings.mirror);
     drawRoi();
@@ -349,6 +420,13 @@ export function runControl(media, channel) {
     updateSettings({...settings, poseFilter: event.target.checked});
     if (cameraStatus === 'live') startPose();
   });
+  bind('dim-fallback','change',event=>updateSettings({...settings,dimFallback:event.target.checked}));
+  bind('debug','change',event=>{
+    node('pose-overlay').hidden=!event.target.checked;
+    displayCamera();
+  });
+  bind('mode-auto','change',()=>setOperation('auto'));
+  bind('mode-manual','change',()=>setOperation('manual'));
   bind('camera-start', 'click', beginCamera);
   bind('camera-stop', 'click', () => { cameraWanted = false; camera.stop(); reportCamera({status: 'off'}); });
   bind('calibrate', 'click', () => {
@@ -369,6 +447,7 @@ export function runControl(media, channel) {
   });
   bind('reset', 'click', reset);
   bind('preview', 'change', event => {
+    if(operation!=='manual')return;
     restartAt = null;
     sequence.leave(now());
     useStills = event.target.checked;
@@ -376,7 +455,16 @@ export function runControl(media, channel) {
     renderState();
     publish();
   });
-  bind('preset', 'click', () => { updateSettings(defaults, true); if (cameraStatus === 'live') startPose(); record('기본 암실 프리셋 적용'); });
+  bind('preset','click',()=>{
+    updateSettings({...settings,enter:.60,exit:.29,enterMs:1200,exitMs:1500,lowLight:.72,poseMin:.50,poseFilter:true,dimFallback:true});
+    if(cameraStatus==='live')startPose();
+    record('Dark Exhibition — Chair Spotlight 적용');
+  });
+  bind('original-preset','click',()=>{
+    updateSettings(defaults,true);
+    if(cameraStatus==='live')startPose();
+    record('기존 기본값 적용');
+  });
   bind('export', 'click', () => {
     const url = URL.createObjectURL(new Blob([JSON.stringify({version: 1, settings}, null, 2)], {type: 'application/json'}));
     const link = Object.assign(document.createElement('a'), {href: url, download: 'empty_wedding_seat_settings.json'});
@@ -429,7 +517,7 @@ export function runControl(media, channel) {
     if (!ownsControl) return;
     if (data?.type === 'blackout') blackout();
     if (data?.type === 'projector' && data.at > now() - staleMs) projectors.set(data.id, data);
-    if (data?.type === 'projector-close') projectors.delete(data.id);
+    if (data?.type === 'projector-close' && projectors.delete(data.id)) record('프로젝터 창 연결 종료');
   });
   addEventListener('keydown', event => {
     if (event.key === 'Escape' || (event.key.toLowerCase() === 'b' && !['INPUT','SELECT','TEXTAREA'].includes(event.target.tagName))) blackout();
@@ -459,7 +547,10 @@ export function runControl(media, channel) {
   addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 
   function updateProjectors() {
-    for (const [id, value] of projectors) if (now() - value.at >= staleMs) projectors.delete(id);
+    for (const [id, value] of projectors) if (now() - value.at >= staleMs) {
+      projectors.delete(id);
+      record(`프로젝터 신호 종료 · ${value.view}`);
+    }
     node('connections').textContent = `${projectors.size}개 연결`;
     for (const button of projectorButtons) button.dataset.linked = String([...projectors.values()].some(data => data.view === button.dataset.view));
     const failures = [...projectors.values()].flatMap(data => data.errors ?? []);
@@ -497,11 +588,19 @@ export function runControl(media, channel) {
       }
       if (cameraStatus === 'live' && !frameLost && performance.now() - Math.max(lastCapture, connectedAt) > 1850) {
         frameLost = true;
+        cameraFaultAt??=performance.now();
+        if(seen)seen={...seen,suspended:true,entryValid:false};
+        record('영상 프레임 정지 · 기존 장면 유지');
+      }
+      if(cameraFaultAt!==null && performance.now()-cameraFaultAt>=sensorGraceMs){
+        cameraFaultAt=null;
+        manualInhibit=Boolean(seen?.occupied);
+        occupancy.resetEvidence();
         ignoreAuto();
-        record('영상 프레임 정지');
+        record('카메라 신호 장기 끊김 · 자동 장면 종료');
       }
       applyAuto();
-      sequence.tick(time, media);
+      sequence.tick(time,media,operation==='manual' || Boolean(seen?.entryValid && !seen.suspended && !frameLost && cameraFaultAt===null));
       if (restartAt !== null && sequence.seat(time, 'manual')) restartAt = null;
       if (time - lastSnapshotAt >= heartbeatMs) publish();
     }, 34);

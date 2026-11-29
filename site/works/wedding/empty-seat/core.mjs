@@ -12,7 +12,7 @@ export const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 export const defaults = Object.freeze({
   roi: {x: .33, y: .19, w: .34, h: .66}, mirror: false,
   enter: .58, exit: .31, enterMs: 1000, exitMs: 1100, lowLight: .55,
-  quality: 'auto', poseFilter: true, swap: false,
+  quality: 'auto', poseFilter: true, poseMin: .52, dimFallback: true, swap: false,
   layout: {
     dual: {mongdal: {x: 25, y: 50, scale: 92, brightness: 100}, songaksi: {x: 75, y: 50, scale: 92, brightness: 100}},
     left: {mongdal: {x: 50, y: 50, scale: 94, brightness: 100}, songaksi: {x: 50, y: 50, scale: 94, brightness: 100}},
@@ -47,7 +47,8 @@ export function normalizeSettings(input) {
     exitMs: bounded(data.exitMs, defaults.exitMs, 350, 3500),
     lowLight: bounded(data.lowLight, defaults.lowLight, 0, 1),
     quality: ['auto', 'hd', 'sd', 'native'].includes(data.quality) ? data.quality : defaults.quality,
-    poseFilter: data.poseFilter !== false, swap: data.swap === true, layout,
+    poseFilter: data.poseFilter !== false, poseMin:bounded(data.poseMin, defaults.poseMin,.4,.86),
+    dimFallback:data.dimFallback !== false, swap: data.swap === true, layout,
   };
 }
 
@@ -82,6 +83,7 @@ export class Sequence {
 
   phase(phase, at, extra = {}) {
     if (phase === this.state.phase) return;
+    this.waitInterrupted = false;
     this.state = {phase, since: at, session: this.state.session, ...extra};
     this.onChange(this.state);
   }
@@ -117,7 +119,11 @@ export class Sequence {
     this.phase('idle', at);
   }
 
-  tick(at, media) {
+  tick(at, media, seatValid = true) {
+    if (this.state.phase === 'seated_wait') {
+      if (!seatValid) { this.waitInterrupted=true; return; }
+      if (this.waitInterrupted) { this.state = {...this.state,since:at}; this.waitInterrupted=false; }
+    }
     const phaseLengths = {seated_wait: seatedWaitMs, appearing: durations.appearing,
       revealing: this.clipLength(media, 'reveal', 5500), gazing: durations.gazing,
       leaning: this.clipLength(media, 'lean', 4500), holding: this.mode === 'once' ? 12000 : Infinity};
@@ -144,23 +150,23 @@ export function actorFrame(actor, state, at, media) {
   const gaze = actor === 'mongdal' ? 'mongdal_scroll_lowered' : 'songaksi_gaze';
   const lean = actor === 'mongdal' ? 'mongdal_lean_with_scroll' : 'songaksi_lean';
   const elapsed = Math.max(0, at - state.since);
-  if (!visiblePhase(phase)) return {still: covered, alpha: 0};
+  if (!visiblePhase(phase)) return {still: covered, anchor:'covered', alpha: 0};
   if (phase === 'appearing') {
     const fraction = clamp((elapsed - (actor === 'songaksi' ? 160 : 0)) / 1900, 0, 1);
-    return {still: covered, alpha: fraction * fraction * (3 - 2 * fraction)};
+    return {still: covered, anchor:'covered', alpha: fraction * fraction * (3 - 2 * fraction)};
   }
   if (phase === 'gazing') {
     const clip = media.clips[actor].reveal;
-    return {still: gaze, kind: 'reveal', alpha: 1, end: gaze, hold: true, elapsed: clip?.duration ?? 0};
+    return {still: gaze, anchor:'gaze', kind: 'reveal', alpha: 1, end: gaze, hold: true, elapsed: clip?.duration ?? 0};
   }
   if (phase === 'revealing' || phase === 'leaning') {
     const kind = phase === 'revealing' ? 'reveal' : 'lean';
     const t = elapsed - offsets[kind][actor];
     if (kind === 'lean' && t < 0) return actorFrame(actor, {...state, phase: 'gazing'}, at, media);
     return {still: kind === 'reveal' ? covered : gaze, end: kind === 'reveal' ? gaze : lean,
-      alpha: 1, kind, elapsed: t, hold: t < 0};
+      anchor:kind==='reveal'?'covered':'gaze', alpha: 1, kind, elapsed: t, hold: t < 0};
   }
-  return {still: lean, end: lean, alpha: 1, kind: 'breath_loop', loop: true,
+  return {still: lean, anchor:'lean', end: lean, alpha: 1, kind: 'breath_loop', loop: true,
     elapsed: elapsed, rate: actor === 'mongdal' ? .93 : 1};
 }
 

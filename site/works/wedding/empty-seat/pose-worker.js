@@ -21,10 +21,12 @@ self.onmessage = async ({data}) => {
     return;
   }
   if (data.type === 'frame') {
+    const started = performance.now();
     try {
       const {input, unusable} = self.light.prepare(data.bitmap);
-      const poses = unusable ? [] : landmarker.detectForVideo(input, data.source).landmarks;
-      self.postMessage({type: 'pose', source: data.source, poses});
+      const result = unusable ? null : landmarker.detectForVideo(input, data.source);
+      self.postMessage({type: 'pose', source: data.source, poses:result?.landmarks??[], worlds:result?.worldLandmarks??[],
+        unusable, inferenceMs:unusable?null:performance.now()-started});
     } catch (error) {
       self.postMessage({type: 'frame-error', message: error.message});
     } finally {

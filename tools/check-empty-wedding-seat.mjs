@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {Sequence, actorForView, actorFrame, normalizeSettings, readMedia, seatedWaitMs, validSnapshot} from '../site/works/wedding/empty-seat/core.mjs';
 import {Occupancy, poseVote} from '../site/works/wedding/empty-seat/occupancy.mjs';
+import {analyzePoses} from '../site/works/wedding/empty-seat/pose.mjs';
 
 const media = readMedia();
 const advance = (sequence, phase) => {
@@ -66,6 +67,27 @@ test('manual once, blackout lock and stale display protection', () => {
   assert.equal(actorForView('dual', false).length, 2);
 });
 
+test('a temporarily uncertain confirmed seat must recover for two seconds before appearance',()=>{
+  const sequence=new Sequence();
+  sequence.seat(1000);
+  sequence.tick(2400,media,false);
+  sequence.tick(3700,media,false);
+  assert.equal(sequence.state.phase,'seated_wait');
+  sequence.tick(3900,media,true);
+  sequence.tick(5899,media,true);
+  assert.equal(sequence.state.phase,'seated_wait');
+  sequence.tick(5900,media,true);
+  assert.equal(sequence.state.phase,'appearing');
+  assert.equal(sequence.state.since,5900);
+});
+
+test('holding and late output use the decoded lean endpoint as the fallback pose',()=>{
+  const frame=actorFrame('songaksi',{phase:'holding',since:1000},1100,media);
+  assert.equal(frame.anchor,'lean');
+  assert.equal(frame.kind,'breath_loop');
+  assert.equal(frame.alpha,1);
+});
+
 test('bounds and portable settings exclude trial camera IDs and images', () => {
   const settings = normalizeSettings({roi: {x: .95, y: .95, w: 1, h: 1}, enter: .31, exit: .8, deviceId: 'not-portable', quality: 'invalid', pixels: [1]});
   assert.ok(settings.roi.x + settings.roi.w <= 1);
@@ -95,7 +117,8 @@ function rig(overrides = {}, illumination = 43) {
     let result;
     for (let i = 0; i < frames; i++) {
       t += 125;
-      result = detector.sample(image, width, height, t, pose === undefined ? null : {at: t, seated: pose});
+      const evidence=typeof pose==='object'?{...pose,at:t}:pose===undefined?null:{at:t,seated:pose};
+      result = detector.sample(image, width, height, t,evidence);
     }
     return result;
   };
@@ -145,4 +168,27 @@ test('pose filters standing visitor and selects seated figure among bystanders',
   assert.equal(poseVote([pose(.5, false)], roi, false), false);
   assert.equal(poseVote([pose(.2, true), pose(.5, true)], roi, false), true);
   assert.equal(poseVote([pose(.2, true), pose(.5, false)], roi, false), false);
+  const tracked=analyzePoses([pose(.2,true),pose(.5,true)],[],roi,true,.52);
+  assert.equal(tracked.people.length,2);
+  assert.equal(tracked.primary.seated,true);
+  assert.ok(tracked.primary.bounds.x1>.43 && tracked.primary.bounds.x2<.57);
+  assert.equal(analyzePoses([pose(.5,true)],[],roi,false,.95).seated,false);
+});
+
+test('calibrated low-light fallback is controlled and a reliable standing pose vetoes entry',()=>{
+  const poor=rig({poseFilter:true,dimFallback:false},10);
+  assert.equal(poor('seated',28).occupied,false);
+  const feed=rig({poseFilter:true,dimFallback:true},10);
+  const standing={seated:false,reliable:true,present:true,inChair:true,reason:'standing',confidence:.88};
+  const sitting={...standing,seated:true,reason:'seated'};
+  assert.equal(feed('seated',28,10,standing).occupied,false);
+  assert.equal(feed('seated',21,10,sitting).occupied,true);
+  assert.equal(feed('seated',20,10).occupied,true);
+  const transient=feed('empty',8,0);
+  assert.equal(transient.suspended,true);
+  assert.equal(transient.occupied,true);
+  assert.equal(transient.entryValid,false);
+  assert.equal(feed('seated',12,10).occupied,true);
+  assert.equal(feed('empty',29,10).departed,false);
+  assert.equal(feed('empty',12,10).occupied,false);
 });

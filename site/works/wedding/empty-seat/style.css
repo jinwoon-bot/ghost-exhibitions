@@ -26,6 +26,17 @@ h2{font-size:1.21rem;letter-spacing:-.035em}
 .camera-frame{position:relative;aspect-ratio:16/9;background:#060706;display:grid;place-items:center;border:1px solid var(--border);border-radius:8px;overflow:hidden;touch-action:none}
 .camera-frame video{position:absolute;inset:0;width:100%;height:100%;object-fit:fill}
 .camera-frame video.mirror{transform:scaleX(-1)}
+#pose-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.camera-signal{position:absolute;z-index:2;top:.6rem;left:.6rem;max-width:calc(100% - 1.2rem);padding:.3rem .6rem;border-radius:5px;background:#381f20;color:#ffd5d2;font-size:.84rem;font-weight:650;pointer-events:none}
+.camera-signal[data-level="yellow"]{background:#3d301a;color:#ffe0a6}
+.camera-signal[data-level="green"]{background:#1e3828;color:#cff9d8}
+.stage-preview{position:relative;aspect-ratio:16/9;border:1px solid var(--border);border-radius:8px;overflow:hidden;isolation:isolate;background:#000}
+.active-assets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem;margin:0;color:var(--muted);font-size:.85rem}
+.active-assets dd{margin:.28rem 0 0;overflow-wrap:anywhere;color:var(--text)}
+.mode-control{margin:0;padding:.6rem .7rem;border:1px solid var(--border);border-radius:6px;display:grid;gap:.45rem}
+.mode-control legend{color:var(--muted);padding:0 .28rem;font-size:.84rem}
+.mode-control label{display:flex;align-items:center;gap:.5rem;color:var(--text)}
+.mode-control input[type="radio"]{width:1rem;height:1rem;margin:0;accent-color:var(--accent)}
 #roi-box{position:absolute;border:1px solid var(--accent);box-shadow:0 0 0 1px #0008;pointer-events:none}
 #camera-placeholder{color:var(--muted);z-index:1;padding:.7rem;text-align:center;font-size:.94rem;pointer-events:none}
 .fields,.button-grid{display:grid;gap:.65rem}
@@ -49,6 +60,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .notice{margin-bottom:1rem;padding:.7rem;border:1px solid #87554a;color:var(--signal)}
 .metrics{display:grid;grid-template-columns:1.65fr 1fr .7fr;gap:.5rem;margin:0;padding:.75rem 0;border-block:1px solid var(--border)}
 .metrics dt{font-size:.84rem;color:var(--muted);margin-bottom:.3rem}
+.live-metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:.75rem .65rem}
+.live-metrics dt,.outputs button span{word-break:keep-all}
 .metrics dd{margin:0;font-size:.9rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 meter{width:100%;height:.4rem;accent-color:var(--accent)}
 details{border-top:1px solid var(--border);padding-top:.7rem;color:var(--muted);font-size:.9rem}

@@ -1,4 +1,7 @@
 import {clamp} from './core.mjs';
+import {analyzePoses} from './pose.mjs';
+
+export const sensorGraceMs = 2800;
 
 export class Occupancy {
   constructor(settings) {
@@ -54,8 +57,12 @@ export class Occupancy {
     }
     const brightness = total / count;
     const light = lit / count;
-    const info = {occupied: this.occupied, candidate: false, score: this.confidence, brightness, light, at};
-    if (this.calibration) return {...info, ...this.learn(luma, at, brightness, light)};
+    const info = {occupied: this.occupied, candidate: false, score: this.confidence, brightness, light, at, entryValid:false};
+    const poseFresh = Boolean(pose && at-pose.at <= 850 && at>=pose.at);
+    if (this.calibration) {
+      if (poseFresh && pose.seated) { this.calibration=null;return {...info,status:'calibration-occupied'}; }
+      return {...info, ...this.learn(luma, at, brightness, light)};
+    }
     if (!this.background) return {...info, status: 'uncalibrated'};
     if (brightness < 3.5 && light < .018) return this.defer(info, 'dark');
 
@@ -93,32 +100,40 @@ export class Occupancy {
     const smoothing = 1 - Math.exp(-dt / (this.occupied ? 230 : 170));
     this.confidence += (raw - this.confidence) * smoothing;
 
-    const hasPose = pose && at - pose.at < 900;
-    const poseFallback = this.settings.poseFilter && !hasPose && Math.min(brightness, this.background.brightness) < 19;
-    const validPose = !this.settings.poseFilter || (hasPose && pose.seated) || poseFallback;
+    const strongPose = this.settings.poseFilter && poseFresh && pose.seated && pose.reliable !== false;
+    const veto = this.settings.poseFilter && poseFresh && pose.reliable && !pose.seated;
+    const poseFallback = this.settings.poseFilter && this.settings.dimFallback && !veto && !strongPose &&
+      Math.min(brightness, this.background.brightness) < 20;
+    const method = strongPose ? 'hybrid' : poseFallback ? 'dim-fallback' : this.settings.poseFilter ? 'pose-wait' : 'background';
     const entryThreshold = Math.min(.95, this.settings.enter + (poseFallback ? .12 : 0));
-    const entryHold = this.settings.enterMs + (poseFallback ? 350 : 0);
-    const candidate = !this.occupied && validPose && this.confidence >= entryThreshold && evidence.torso > .15 && evidence.seat > .16;
+    const entryHold = this.settings.enterMs + (poseFallback ? 650 : 0);
+    const fused = strongPose ? Math.max(this.confidence, .60*(pose.confidence??.8)+.40*this.confidence+.15) : this.confidence;
+    const shaped = evidence.torso > .15 && evidence.seat > .16 && evidence.rows > (poseFallback ? .52 : .32);
+    const supported = strongPose ? evidence.coverage >= .055 && this.confidence >= .13 : shaped;
+    const candidate = !this.occupied && supported && fused >= entryThreshold &&
+      (strongPose || poseFallback || !this.settings.poseFilter);
     this.pendingAt = candidate ? (this.pendingAt ?? at) : null;
     if (this.pendingAt !== null && at - this.pendingAt >= entryHold) {
       this.occupied = true;
       this.pendingAt = null;
     }
-    const exiting = this.occupied && this.confidence <= this.settings.exit;
+    const exiting = this.occupied && !strongPose && this.confidence <= this.settings.exit;
     this.pendingExitAt = exiting ? (this.pendingExitAt ?? at) : null;
-    if (this.pendingExitAt !== null && at - this.pendingExitAt >= this.settings.exitMs) {
+    const departed = this.pendingExitAt !== null && at - this.pendingExitAt >= this.settings.exitMs;
+    if (departed) {
       this.occupied = false;
       this.pendingExitAt = null;
     }
 
     const confidentlyEmpty = !this.occupied && this.confidence < .07 && raw < .055 &&
-      frameMotion < .04 && !pose?.seated && Math.abs(shift) <= 4;
+      frameMotion < .04 && !strongPose && Math.abs(shift) <= 4;
     this.emptySince = confidentlyEmpty ? (this.emptySince ?? at) : null;
     if (this.emptySince !== null && at - this.emptySince > 6000) {
       for (let i = 0; i < mean.length; i++) mean[i] += .007 * (luma[i] - mean[i]);
     }
-    return {...info, candidate: candidate && !this.occupied, occupied: this.occupied, score: this.confidence,
-      status: poseFallback ? 'dim-fallback' : this.settings.poseFilter && !hasPose ? 'pose-wait' : 'tracking',
+    return {...info, candidate: candidate && !this.occupied, occupied: this.occupied, score: this.confidence, raw,
+      departed, person:poseFresh && Boolean(pose.present), poseReason:poseFresh?pose.reason:null, method,
+      entryValid:this.occupied && !exiting, status:method,
       enterProgress: this.pendingAt === null ? 0 : Math.min(1, (at - this.pendingAt) / entryHold),
       exitProgress: this.pendingExitAt === null ? 0 : Math.min(1, (at - this.pendingExitAt) / this.settings.exitMs),
       ...evidence};
@@ -185,31 +200,15 @@ export class Occupancy {
     this.pendingExitAt = null;
     this.emptySince = null;
     this.invalidAt ??= info.at;
-    if (info.at - this.invalidAt >= 1900) {
+    const persistent = info.at-this.invalidAt>=sensorGraceMs;
+    if (persistent) {
       this.occupied = false;
       this.confidence = 0;
     }
-    return {...info, status, suspended: true, occupied: this.occupied, score: this.confidence};
+    return {...info, status, suspended:true, persistent, occupied:this.occupied,score:this.confidence};
   }
 }
 
-const mean = (a, b) => ({x: (a.x + b.x) / 2, y: (a.y + b.y) / 2});
-
 export function poseVote(poses, roi, mirror) {
-  for (const pose of poses) {
-    const valid = i => pose[i] && pose[i].visibility >= .37;
-    if (![11, 12, 23, 24].every(valid)) continue;
-    const hip = mean(pose[23], pose[24]), shoulder = mean(pose[11], pose[12]);
-    const x = mirror ? 1 - hip.x : hip.x;
-    const torso = hip.y - shoulder.y;
-    if (x < roi.x || x > roi.x + roi.w || hip.y < roi.y + roi.h * .32 || hip.y > roi.y + roi.h * .96 || torso < .055) continue;
-    for (const [h, k, a] of [[23, 25, 27], [24, 26, 28]]) {
-      if (![h, k, a].every(valid) || pose[k].y < hip.y - .065) continue;
-      const tx = pose[h].x - pose[k].x, ty = pose[h].y - pose[k].y, tz = ((pose[h].z ?? 0) - (pose[k].z ?? 0)) * .5;
-      const sx = pose[a].x - pose[k].x, sy = pose[a].y - pose[k].y, sz = ((pose[a].z ?? 0) - (pose[k].z ?? 0)) * .5;
-      const scale = Math.hypot(tx, ty, tz) * Math.hypot(sx, sy, sz);
-      if (scale > .0004 && (tx * sx + ty * sy + tz * sz) / scale > -.90) return true;
-    }
-  }
-  return false;
+  return analyzePoses(poses,[],roi,mirror).seated;
 }
