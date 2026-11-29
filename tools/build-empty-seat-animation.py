@@ -26,9 +26,8 @@ def remap(frame, dx, dy):
 
 
 def black_plate(frame):
-    # Remove compression haze in the empty surround without clipping detail in the costume.
-    brightest = frame.max(axis=2)
-    frame[(brightest <= 5) & ((Xn < .23) | (Xn > .77) | (Yn < .017) | (Yn > .985))] = 0
+    # Leave the portrait within a clean surround, including the lower outer corners.
+    frame[(Xn < .12) | (Xn > .88) | ((Yn > .96) & ((Xn < .30) | (Xn > .70)))] = 0
     return frame
 
 
@@ -52,11 +51,11 @@ def video_frames(ffmpeg, path, start, stop, framing="null"):
     return output
 
 
-def encode(ffmpeg, frames, output, width=SIZE, height=SIZE):
+def encode(ffmpeg, frames, output, width=SIZE, height=SIZE, quality=17):
     command = [
         ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo",
         "-pixel_format", "bgr24", "-video_size", f"{width}x{height}", "-framerate", str(FPS), "-i", "-",
-        "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "17", "-threads", "4", "-pix_fmt", "yuv420p",
+        "-an", "-c:v", "libx264", "-preset", "fast", "-crf", str(quality), "-threads", "4", "-pix_fmt", "yuv420p",
         "-g", "24", "-keyint_min", "12", "-movflags", "+faststart", str(output),
     ]
     with subprocess.Popen(command, stdin=subprocess.PIPE) as process:
@@ -94,80 +93,97 @@ def flow(start, end):
     return np.clip(cv2.resize(motion, (SIZE, SIZE), interpolation=cv2.INTER_CUBIC)*2, -142, 142)
 
 
-def bridge(start, end, count, edge_width=.26):
-    """Connect matching references by moving matching features before dissolving their residuals."""
-    forward, backward = flow(start, end), flow(end, start)
-    for index in range(count):
-        if index == 0:
-            yield start
-        elif index == count - 1:
-            yield end
-        else:
-            progress = float(smooth(index/(count-1)))
-            before = remap(start, -forward[:,:,0]*progress, -forward[:,:,1]*progress)
-            after = remap(end, -backward[:,:,0]*(1-progress), -backward[:,:,1]*(1-progress))
-            # Favor one mapped source around poorly corresponding silhouette details.
-            mismatch = np.max(cv2.absdiff(before, after), axis=2)
-            bias = smooth((mismatch.astype(np.float32)-25)/70)
-            edge_mix = float(smooth((progress-(1-edge_width)/2)/edge_width))
-            weight = (progress*(1-bias)+edge_mix*bias)[:,:,None]
-            yield black_plate(np.clip(before*(1-weight)+after*weight+.5, 0, 255).astype(np.uint8))
-
-
 def blend_region(frame, anchor, factor):
     weight = np.broadcast_to(factor, (SIZE, SIZE))[:, :, None]
     return np.clip(frame.astype(np.float32)*weight+anchor*(1-weight)+.5, 0, 255).astype(np.uint8)
 
 
-def mongdal_attention(ffmpeg, path, front):
-    # User footage first leans the wrong way. Its later 5.21–5.83 s passage
-    # shows the center-facing side. Transfer movement only, not face texture.
-    samples = video_frames(ffmpeg, path, 125, 141, "pad=ih:ih:(ow-iw)/2:0:black")
-    matrix = registration(samples[0], front)
-    motion = flow(aligned(samples[0], matrix), aligned(samples[-1], matrix))
-    attention = 1-smooth((Yn-.23)/.16)
-    distance = (1-smooth((np.abs(Xn-.50)-.17)/.14))*attention
-    return black_plate(remap(front, -motion[:,:,0]*distance, -motion[:,:,1]*distance))
+def portrait_thumb(frame):
+    return cv2.resize(frame,(144,144),interpolation=cv2.INTER_AREA).astype(np.float32)
+
+
+def choose_join(reveal, attention, reference, min_reveal, options):
+    """Find two frontal frames with matching face, sleeves, and prop before cutting."""
+    weights=np.full((144,144,1),.22,dtype=np.float32)
+    weights[12:38,53:91]=2.6
+    weights[36:83,45:98]=1.4
+    weights[81:119,36:108]=.70
+    def matched(frame):
+        return portrait_thumb(aligned(frame,registration(frame,reference)))
+    ending={index:matched(reveal[index]) for index in range(min_reveal,len(reveal))}
+    beginning={index:matched(attention[index]) for index in options}
+    return min(((i,j) for i in ending for j in beginning),
+               key=lambda pair:float(np.mean(np.abs(ending[pair[0]]-beginning[pair[1]])*weights))
+               + .012*(pair[0]-min_reveal) + .010*(pair[1]-options.start))
+
+
+def stabilize_incoming(previous, frames, count=9):
+    """Short single-layer registration at the join. Each moving face comes from one take."""
+    first=frames[0]
+    displacement=cv2.GaussianBlur(flow(previous,first),(0,0),3.5)
+    motion_limit=1-smooth((Yn-.76)/.15)
+    dx,dy=(np.clip(displacement[:,:,axis],-23,23)*motion_limit for axis in (0,1))
+    registered=remap(first,dx,dy)
+    gap=previous.astype(np.float32)-registered.astype(np.float32)
+    # Ease exposure at the cut. Only the costume gets the shorter tonal patch.
+    # Face and ornaments retain the incoming take's pixels throughout.
+    light=cv2.GaussianBlur(gap,(0,0),19)
+    light=np.clip(light,-12,12)
+    cloth_tone=np.clip(cv2.GaussianBlur(gap,(0,0),5)-light,-23,23)
+    cloth_tone*=smooth((Yn-.23)/.13)[:,:,None]
+    for index, frame in enumerate(frames):
+        if index>=count:
+            yield frame
+            continue
+        strength=float(1-smooth(index/count))
+        detail=float(1-smooth(index/4))
+        corrected=remap(frame,dx*strength,dy*strength)
+        yield black_plate(np.clip(corrected+light*strength+cloth_tone*detail+.5,0,255).astype(np.uint8))
+
+
+def lengthen_ends(frames, leading, trailing):
+    """Pad a few frames at the clip boundaries so the motion can settle into the hold."""
+    return [frames[0]]*leading + frames + [frames[-1]]*trailing
 
 
 def build_motion(actor, ffmpeg, inputs, output):
     bride = actor == "songaksi"
-    covered, front, lean = [load_still(inputs / f"{actor}_{pose}.png") for pose in ("covered", "front", "lean")]
-    lean = blend_region(lean, front, 1-smooth((Yn-.79)/.12))
+    reference=load_still(inputs / f"{actor}_front.png")
+    assets=inputs / "published/video_final"
+    reveal_start,reveal_stop=(31,151) if bride else (23,92)
+    reveal=video_frames(ffmpeg, assets / f"{actor}_reveal.mp4", reveal_start, reveal_stop)
     if bride:
-        down = load_still(inputs / "songaksi_down.png")
-        gaze = blend_region(aligned(down, registration(down, front)), front, 1-smooth((Yn-.24)/.13))
+        look_start,look_stop,split=(52,107,77)
+        attention=video_frames(ffmpeg,assets/"songaksi_lean.mp4",look_start,look_stop)
     else:
-        gaze = mongdal_attention(ffmpeg, inputs / "mongdal_head_extra.mp4", front)
-
-    for name, frame in {"covered":covered, "front":front, "gaze":gaze, "lean":lean}.items():
-        cv2.imwrite(str(output / f"{actor}_{name}.png"), frame)
-
-    # Retain the real hand, scroll and fabric motions. Stop each take once
-    # the covering has descended and before unplanned movement or a reset.
-    start, stop = (19, 107) if bride else (18, 91)
-    raw = video_frames(ffmpeg, inputs / f"published/video_final/{actor}_reveal.mp4", start, stop)
-    matrix = registration(raw[0], covered)
-    reveal_lock = 1-smooth((Yn-.84)/.06)
-    if bride:
-        apron_edge = smooth((np.abs(Xn-.50)-.104)/.07)*smooth((Yn-.61)/.20)
-        reveal_lock = np.minimum(reveal_lock,1-apron_edge)
-
-    def shot(index):
-        return blend_region(aligned(raw[index], matrix), covered, reveal_lock)
-
-    def reveal():
-        yield from bridge(covered, shot(0), 20 if bride else 10, .46 if bride else .26)
-        for index in range(1, len(raw)-1):
-            yield shot(index)
-        yield from bridge(shot(-1), front, 15 if bride else 16)
-
-    reveal_frames = len(raw)-2+(35 if bride else 26)
-    encode(ffmpeg, reveal(), output / f"{actor}_reveal.mp4")
-    del raw
-    encode(ffmpeg, bridge(front, gaze, 35), output / f"{actor}_gaze.mp4")
-    encode(ffmpeg, bridge(gaze, lean, 82), output / f"{actor}_lean.mp4")
-    return {"reveal":reveal_frames, "gaze":35, "lean":82}
+        # The first half leans away from the chair. Use the real return to front
+        # and the continuous inward move from the supplied portrait take.
+        look_start,look_stop,split=(123,181,148)
+        attention=video_frames(ffmpeg,inputs/"mongdal_head_extra.mp4",look_start,look_stop,
+                               "pad=ih:ih:(ow-iw)/2:0:black")
+    minimum=(127 if bride else 87)-reveal_start
+    left,right=choose_join(reveal,attention,reference,minimum,range(0,9))
+    reveal_alignment=registration(reveal[left],reference)
+    look_alignment=registration(attention[right],reference)
+    ground=aligned(reveal[left],reveal_alignment)
+    foot_lock=1-smooth((Yn-.84)/.095)
+    reveal_frames=[blend_region(aligned(frame,reveal_alignment),ground,foot_lock) for frame in reveal[:left+1]]
+    look_frames=[blend_region(aligned(frame,look_alignment),ground,foot_lock) for frame in attention[right:]]
+    look_frames=list(stabilize_incoming(reveal_frames[-1],look_frames))
+    boundary=max(3,split-look_start-right)
+    clips={
+        "reveal":lengthen_ends(reveal_frames,1,2),
+        "gaze":[reveal_frames[-1]]+look_frames[:boundary+1],
+        "lean":lengthen_ends(look_frames[boundary:],0,6),
+    }
+    anchors={"covered":clips["reveal"][0],"front":clips["reveal"][-1],
+             "gaze":clips["gaze"][-1],"lean":clips["lean"][-1]}
+    for name,frame in anchors.items():
+        cv2.imwrite(str(output / f"{actor}_{name}.png"),frame)
+    for name,frames in clips.items():
+        encode(ffmpeg,frames,output / f"{actor}_{name}.mp4",quality=15)
+    print(f"{actor} source join {(reveal_start+left)/FPS:.3f}s -> {(look_start+right)/FPS:.3f}s",flush=True)
+    return {name:len(frames) for name,frames in clips.items()}
 
 
 def breathing(actor, lean):

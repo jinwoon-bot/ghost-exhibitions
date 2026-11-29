@@ -13,7 +13,7 @@ production = runpy.run_path(str(Path(__file__).with_name("build-empty-seat-anima
 encode = production["encode"]
 FPS = production["FPS"]
 ACTORS = production["ACTORS"]
-DEMO_HOLD = 7.2
+DEMO_HOLD = 5.8
 
 
 def load_motion(ffmpeg, directory, actor, counts):
@@ -74,8 +74,8 @@ def preview(ffmpeg, output, name, motions, timing):
     exit_start = max(sum(value for _,value in chart) for chart in charts.values()) + DEMO_HOLD
     total = math.ceil((exit_start+timing["exit"]+.55)*FPS)
     exit_frames = {who:sample(motion,timing,charts[who],exit_start)[0] for who,motion in motions.items()}
-    size = int(height*(.42 if combined else .82))
-    centers = {"mongdal":(.185*width,.53*height),"songaksi":(.815*width,.53*height)} if combined else {
+    size = int(height*(.48 if combined else .82))
+    centers = {"mongdal":(.21*width,.53*height),"songaksi":(.79*width,.53*height)} if combined else {
         who:(width/2,height/2) for who in motions}
 
     def frames():

@@ -2,7 +2,7 @@
   'use strict';
   const actors = ['mongdal', 'songaksi'];
   const fps = 24;
-  const defaults = Object.freeze({wait:2,appear:2,reveal:4.4,front:1.15,gaze:1.45,lean:3.42,breath:1,exit:1.4,offset:.55});
+  const defaults = Object.freeze({wait:2,appear:1.65,reveal:3.65,front:.58,gaze:1.1,lean:2.35,breath:1,exit:1.45,offset:.52});
   const bounds = {
     wait:[0,6],appear:[.25,8],reveal:[1,8],front:[.25,5],gaze:[.3,4],lean:[1,8],breath:[0,1],exit:[.25,6],offset:[0,1.5],
   };

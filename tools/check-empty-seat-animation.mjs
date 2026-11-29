@@ -7,9 +7,9 @@ const {actors,defaults,normalize,labels,stages,frameAt,exitOpacity,endOfMotion} 
 test('both characters start concealed and appear without changing stage alpha outside the fade',()=>{
   assert.equal(frameAt(1.999,defaults,'mongdal').opacity,0);
   assert.equal(frameAt(2.5,defaults,'mongdal').phase,'appear');
-  assert.equal(frameAt(3,defaults,'mongdal').opacity,.5);
-  assert.equal(frameAt(4,defaults,'mongdal').phase,'reveal');
-  assert.equal(frameAt(4,defaults,'mongdal').opacity,1);
+  assert.ok(Math.abs(frameAt(defaults.wait+defaults.appear/2,defaults,'mongdal').opacity-.5)<1e-7);
+  assert.equal(frameAt(defaults.wait+defaults.appear,defaults,'mongdal').phase,'reveal');
+  assert.equal(frameAt(defaults.wait+defaults.appear,defaults,'mongdal').opacity,1);
   assert.equal(frameAt(2.25,defaults,'songaksi').phase,'wait');
 });
 
@@ -21,7 +21,7 @@ test('frontal gaze precedes recognition and leaning with a deliberate offset',()
   }
   const first=stages(defaults,'mongdal').find(stage=>stage.phase==='gaze');
   const second=stages(defaults,'songaksi').find(stage=>stage.phase==='gaze');
-  assert.ok(Math.abs(second.begin-first.begin-.55)<1e-7);
+  assert.ok(Math.abs(second.begin-first.begin-defaults.offset)<1e-7);
 });
 
 test('there is no automatic ending and departure preserves current opacity before fading',()=>{

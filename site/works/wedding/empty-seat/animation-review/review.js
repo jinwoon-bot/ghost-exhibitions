@@ -8,7 +8,7 @@
   const names={mongdal:'몽달귀신',songaksi:'손각시'};
   const settingsLabels={wait:'착석 후 대기',appear:'등장 페이드',reveal:'얼굴 공개',front:'정면 유지',gaze:'시선 이동',
     lean:'기울임',breath:'호흡 강도',exit:'이탈 페이드',offset:'손각시 시차'};
-  const layoutsDefault={mongdal:{x:18.5,y:53,scale:42},songaksi:{x:81.5,y:53,scale:42}};
+  const layoutsDefault={mongdal:{x:21,y:53,scale:48},songaksi:{x:79,y:53,scale:48}};
   const stills={appear:'covered',front:'front',reveal:'covered',gaze:'front',lean:'gaze',hold:'lean'};
   const tracks=['reveal','gaze','lean','hold'];
   const status=get('media-status');

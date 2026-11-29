@@ -9,7 +9,7 @@
 
 ## 로컬 재생성
 
-재생성은 편집 환경에서만 수행합니다. Python 3, NumPy, OpenCV, FFmpeg, Node.js가 필요합니다. 작업자는 `--input` 폴더에 `mongdal_covered.png`, `mongdal_front.png`, `mongdal_lean.png`, `songaksi_covered.png`, `songaksi_front.png`, `songaksi_down.png`, `songaksi_lean.png`, `mongdal_head_extra.mp4`와 `published/video_final/{mongdal,songaksi}_reveal.mp4`를 둡니다. 이 파일들의 원본 대응은 함께 제공한 `source_analysis.md`에 기록했습니다.
+재생성은 편집 환경에서만 수행합니다. Python 3, NumPy, OpenCV, FFmpeg, Node.js가 필요합니다. `--input` 아래에 `mongdal_front.png`, `songaksi_front.png`, `mongdal_head_extra.mp4`, `published/video_final/{mongdal,songaksi}_reveal.mp4`, `published/video_final/songaksi_lean.mp4`를 둡니다. 얼굴을 가린 등장 프레임은 각각의 공개 영상에서 가져옵니다. 두 정면 PNG는 위치 정렬 기준으로 쓰고 상체는 실제 영상의 움직임을 사용합니다.
 
 ```powershell
 python tools/build-empty-seat-animation.py --ffmpeg ffmpeg --input source --output render/motion
