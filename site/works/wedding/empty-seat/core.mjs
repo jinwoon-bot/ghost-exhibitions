@@ -1,3 +1,5 @@
+import {actorOffset,clipRates,motionTiming,normalizeTiming,phaseLengths,timingDefaults} from './timeline.mjs';
+
 export const actors = ['mongdal', 'songaksi'];
 export const clipKinds = ['reveal', 'lean', 'breath_loop'];
 export const viewNames = ['control', 'dual', 'left', 'right'];
@@ -36,12 +38,18 @@ export function normalizeSettings(input) {
         x: bounded(value?.x, fallback.x, 3, 97), y: bounded(value?.y, fallback.y, 4, 96),
         scale: bounded(value?.scale, fallback.scale, 10, 100),
         brightness: bounded(value?.brightness, fallback.brightness, 15, 100),
+        opacity:bounded(value?.opacity,100,0,100),safe:value?.safe!==false,
       };
     }
   }
+  const roi = {x,y,w:bounded(data.roi?.w,Math.min(defaults.roi.w,1-x),.15,1-x),h:bounded(data.roi?.h,Math.min(defaults.roi.h,1-y),.15,1-y)};
+  const signature=data.seatSignature;
+  const seatSignature=signature && ['x','y','torso','aspect'].every(k=>Number.isFinite(signature[k])) &&
+    signature.x>=0 && signature.x<=1 && signature.y>=0 && signature.y<=1 && signature.torso>=.04 && signature.torso<=1 &&
+    signature.aspect>=.35 && signature.aspect<=4 && signature.roi===calibrationKey(roi,data.mirror===true) ?
+    {x:signature.x,y:signature.y,torso:signature.torso,aspect:signature.aspect,roi:signature.roi} : null;
   return {
-    roi: {x, y, w: bounded(data.roi?.w, Math.min(defaults.roi.w, 1 - x), .15, 1 - x),
-      h: bounded(data.roi?.h, Math.min(defaults.roi.h, 1 - y), .15, 1 - y)},
+    roi,seatSignature,timing:normalizeTiming(data.timing),
     mirror: data.mirror === true, enter, exit: Math.min(enter - .08, bounded(data.exit, defaults.exit, .10, .72)),
     enterMs: bounded(data.enterMs, defaults.enterMs, 300, 3500),
     exitMs: bounded(data.exitMs, defaults.exitMs, 350, 3500),
@@ -50,6 +58,17 @@ export function normalizeSettings(input) {
     poseFilter: data.poseFilter !== false, poseMin:bounded(data.poseMin, defaults.poseMin,.4,.86),
     dimFallback:data.dimFallback !== false, swap: data.swap === true, layout,
   };
+}
+
+export function calibrationKey(roi,mirror) {
+  return JSON.stringify([roi.x,roi.y,roi.w,roi.h,mirror]);
+}
+
+export function figureGeometry(layout,view,width,height) {
+  const x=width*layout.x/100,y=height*layout.y/100;
+  const requested=Math.min(height*layout.scale/100,width*(view==='dual'?.56:1));
+  const available=2*Math.min(x,width-x,y,height-y);
+  return {x,y,size:layout.safe===false?requested:Math.min(requested,available),clipping:requested-available>1};
 }
 
 export function readMedia(raw) {
@@ -67,8 +86,6 @@ export function readMedia(raw) {
   return {clips, complete: actors.every(actor => clipKinds.every(kind => clips[actor][kind]))};
 }
 
-export const offsets = {reveal: {mongdal: 0, songaksi: 350}, lean: {mongdal: 280, songaksi: 0}};
-export const durations = {appearing: 2200, gazing: 2200, exiting: 1400, cooldown: 1000};
 const nextPhase = {seated_wait: 'appearing', appearing: 'revealing', revealing: 'gazing', gazing: 'leaning', leaning: 'holding'};
 export const visiblePhase = phase => ['appearing', 'revealing', 'gazing', 'leaning', 'holding'].includes(phase);
 
@@ -79,6 +96,7 @@ export class Sequence {
     this.mode = 'auto';
     this.blackout = false;
     this.cooldownUntil = 0;
+    this.timing=timingDefaults;
   }
 
   phase(phase, at, extra = {}) {
@@ -94,9 +112,10 @@ export class Sequence {
     if (!active && this.state.phase === 'candidate') this.phase('idle', at);
   }
 
-  seat(at, mode = 'auto') {
+  seat(at, mode = 'auto', timing=timingDefaults) {
     if (this.blackout || !['idle', 'candidate'].includes(this.state.phase) || at < this.cooldownUntil) return false;
     this.mode = mode;
+    this.timing=timing;
     this.phase('seated_wait', at, {session: this.state.session + 1});
     return true;
   }
@@ -108,7 +127,7 @@ export class Sequence {
 
   finish(at) {
     this.mode = 'auto';
-    this.cooldownUntil = at + durations.cooldown;
+    this.cooldownUntil = at + this.timing.cooldown;
     this.phase('idle', at);
   }
 
@@ -124,27 +143,21 @@ export class Sequence {
       if (!seatValid) { this.waitInterrupted=true; return; }
       if (this.waitInterrupted) { this.state = {...this.state,since:at}; this.waitInterrupted=false; }
     }
-    const phaseLengths = {seated_wait: seatedWaitMs, appearing: durations.appearing,
-      revealing: this.clipLength(media, 'reveal', 5500), gazing: durations.gazing,
-      leaning: this.clipLength(media, 'lean', 4500), holding: this.mode === 'once' ? 12000 : Infinity};
-    while (at >= this.state.since + (phaseLengths[this.state.phase] ?? Infinity)) {
-      const end = this.state.since + phaseLengths[this.state.phase];
+    const lengths=phaseLengths(media,this.timing,this.mode==='once'?this.timing.previewHold:Infinity);
+    while (this.state.phase!=='exiting' && at >= this.state.since + (lengths[this.state.phase] ?? Infinity)) {
+      const end = this.state.since + lengths[this.state.phase];
       if (this.state.phase === 'holding') this.leave(end);
       else this.phase(nextPhase[this.state.phase], end);
     }
-    if (this.state.phase === 'exiting' && at - this.state.since >= durations.exiting) this.finish(at);
-  }
-
-  clipLength(media, key, fallback) {
-    return Math.max(...actors.map(actor => (media.clips[actor]?.[key]?.duration ?? fallback) + offsets[key][actor]));
+    if (this.state.phase === 'exiting' && at - this.state.since >= this.timing.exit) this.finish(at);
   }
 }
 
-export function actorFrame(actor, state, at, media) {
+export function actorFrame(actor, state, at, media, timing=timingDefaults) {
   const phase = state.phase;
   if (phase === 'exiting') {
-    const frozen = actorFrame(actor, state.from, state.since, media);
-    return {...frozen, hold: true, alpha: frozen.alpha * (1 - clamp((at - state.since) / durations.exiting, 0, 1))};
+    const frozen = actorFrame(actor, state.from, state.since, media,timing);
+    return {...frozen, hold: true, alpha: frozen.alpha * (1 - clamp((at - state.since) / timing.exit, 0, 1))};
   }
   const covered = `${actor}_covered`;
   const gaze = actor === 'mongdal' ? 'mongdal_scroll_lowered' : 'songaksi_gaze';
@@ -152,7 +165,7 @@ export function actorFrame(actor, state, at, media) {
   const elapsed = Math.max(0, at - state.since);
   if (!visiblePhase(phase)) return {still: covered, anchor:'covered', alpha: 0};
   if (phase === 'appearing') {
-    const fraction = clamp((elapsed - (actor === 'songaksi' ? 160 : 0)) / 1900, 0, 1);
+    const fraction = clamp((elapsed / timing.appear-(actor === 'songaksi' ? .073 : 0)) / .864, 0, 1);
     return {still: covered, anchor:'covered', alpha: fraction * fraction * (3 - 2 * fraction)};
   }
   if (phase === 'gazing') {
@@ -161,13 +174,15 @@ export function actorFrame(actor, state, at, media) {
   }
   if (phase === 'revealing' || phase === 'leaning') {
     const kind = phase === 'revealing' ? 'reveal' : 'lean';
-    const t = elapsed - offsets[kind][actor];
-    if (kind === 'lean' && t < 0) return actorFrame(actor, {...state, phase: 'gazing'}, at, media);
+    const t=elapsed-actorOffset(kind,actor,timing);
+    if (kind === 'lean' && t < 0) return actorFrame(actor, {...state, phase: 'gazing'}, at, media,timing);
+    const clip=media.clips[actor][kind], length=motionTiming(media,timing,kind).duration;
+    const rate=clip?clamp(clip.duration/length,clipRates.min,clipRates.max):1;
     return {still: kind === 'reveal' ? covered : gaze, end: kind === 'reveal' ? gaze : lean,
-      anchor:kind==='reveal'?'covered':'gaze', alpha: 1, kind, elapsed: t, hold: t < 0};
+      anchor:kind==='reveal'?'covered':'gaze', alpha: 1, kind, elapsed:t, rate, hold:t<0};
   }
   return {still: lean, anchor:'lean', end: lean, alpha: 1, kind: 'breath_loop', loop: true,
-    elapsed: elapsed, rate: actor === 'mongdal' ? .93 : 1};
+    elapsed,rate:timing.breathSpeed/100*(actor==='mongdal'?.93:1),breathLevel:timing.breathLevel/100};
 }
 
 export function actorForView(view, swap) {

@@ -1,5 +1,28 @@
 let landmarker;
 const resource = path => new URL(`../../../shared/mediapipe/${path}`, self.location.href).href;
+const crop=new OffscreenCanvas(1,1);
+const cropContext=crop.getContext('2d');
+
+function inspect(bitmap,roi) {
+  const x0=Math.max(0,roi.x-roi.w*.40),y0=Math.max(0,roi.y-roi.h*.24);
+  const x1=Math.min(1,roi.x+roi.w*1.40),y1=Math.min(1,roi.y+roi.h*1.30);
+  const width=bitmap.width*(x1-x0),height=bitmap.height*(y1-y0);
+  const ratio=Math.min(1,400/Math.max(width,height));
+  const w=Math.max(1,Math.round(width*ratio)),h=Math.max(1,Math.round(height*ratio));
+  if(crop.width!==w||crop.height!==h){crop.width=w;crop.height=h;}
+  cropContext.drawImage(bitmap,x0*bitmap.width,y0*bitmap.height,width,height,0,0,w,h);
+  const local=self.light.prepare(crop);
+  if(!local.unusable){
+    const result=landmarker.detect(local.input);
+    if(result.landmarks.length){
+      return {method:'chair',unusable:false,worlds:result.worldLandmarks,
+        poses:result.landmarks.map(person=>person.map(p=>({...p,x:x0+p.x*(x1-x0),y:y0+p.y*(y1-y0),z:p.z*(x1-x0)})))};
+    }
+  }
+  const full=self.light.prepare(bitmap);
+  const result=full.unusable?null:landmarker.detect(full.input);
+  return {method:'frame',unusable:local.unusable&&full.unusable,poses:result?.landmarks??[],worlds:result?.worldLandmarks??[]};
+}
 
 self.onmessage = async ({data}) => {
   if (data.type === 'init') {
@@ -11,7 +34,7 @@ self.onmessage = async ({data}) => {
       const files = await vision.FilesetResolver.forVisionTasks(resource('vendor/wasm'));
       landmarker = await vision.PoseLandmarker.createFromOptions(files, {
         baseOptions: {modelAssetPath: resource('models/pose_landmarker_lite.task'), delegate: 'CPU'},
-        runningMode: 'VIDEO', numPoses: 3, minPoseDetectionConfidence: .38,
+        runningMode: 'IMAGE', numPoses: 3, minPoseDetectionConfidence: .38,
         minPosePresenceConfidence: .38, minTrackingConfidence: .40,
       });
       self.postMessage({type: 'ready'});
@@ -23,10 +46,8 @@ self.onmessage = async ({data}) => {
   if (data.type === 'frame') {
     const started = performance.now();
     try {
-      const {input, unusable} = self.light.prepare(data.bitmap);
-      const result = unusable ? null : landmarker.detectForVideo(input, data.source);
-      self.postMessage({type: 'pose', source: data.source, poses:result?.landmarks??[], worlds:result?.worldLandmarks??[],
-        unusable, inferenceMs:unusable?null:performance.now()-started});
+      const result=inspect(data.bitmap,data.roi);
+      self.postMessage({type:'pose',source:data.source,...result,inferenceMs:result.unusable?null:performance.now()-started});
     } catch (error) {
       self.postMessage({type: 'frame-error', message: error.message});
     } finally {

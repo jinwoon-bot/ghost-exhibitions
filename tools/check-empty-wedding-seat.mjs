@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {Sequence, actorForView, actorFrame, normalizeSettings, readMedia, seatedWaitMs, validSnapshot} from '../site/works/wedding/empty-seat/core.mjs';
+import {Sequence,actorForView,actorFrame,calibrationKey,figureGeometry,normalizeSettings,readMedia,seatedWaitMs,validSnapshot} from '../site/works/wedding/empty-seat/core.mjs';
 import {Occupancy, poseVote} from '../site/works/wedding/empty-seat/occupancy.mjs';
 import {analyzePoses} from '../site/works/wedding/empty-seat/pose.mjs';
+import {motionTiming,normalizeTiming,rehearsalFrame,rehearsalTimeline,timingDefaults} from '../site/works/wedding/empty-seat/timeline.mjs';
 
 const media = readMedia();
 const advance = (sequence, phase) => {
@@ -191,4 +192,63 @@ test('calibrated low-light fallback is controlled and a reliable standing pose v
   assert.equal(feed('seated',12,10).occupied,true);
   assert.equal(feed('empty',29,10).departed,false);
   assert.equal(feed('empty',12,10).occupied,false);
+});
+
+test('known seated signature with hidden ankles requires chair occupancy evidence in normal lighting',()=>{
+  const keypoints=[];
+  const set=(i,x,y)=>{keypoints[i]={x,y,z:0,visibility:.88};};
+  set(0,.50,.25);set(11,.46,.33);set(12,.54,.33);set(13,.44,.42);
+  set(23,.46,.63);set(24,.54,.63);
+  const roi=normalizeSettings().roi;
+  const trained={x:.50,y:.63,torso:.30};
+  const basic=analyzePoses([keypoints],[],roi,false,.52);
+  const partial=analyzePoses([keypoints],[],roi,false,.52,trained);
+  assert.equal(basic.partialSeat,false);
+  assert.equal(partial.partialSeat,true);
+  assert.equal(partial.seated,false);
+  const feed=rig({poseFilter:true});
+  assert.equal(feed('empty',20,43,partial).occupied,false);
+  assert.equal(feed('seated',22,43,partial).occupied,true);
+});
+
+test('real and simulated timing use the same clip limits, offsets and rates',()=>{
+  const clips=readMedia({clips:Object.fromEntries(['mongdal','songaksi'].flatMap(actor=>['reveal','lean','breath_loop'].map(kind=>[`${actor}_${kind}`,{durationMs:7917}])))});
+  const timing=normalizeTiming({...timingDefaults,wait:450,appear:900,reveal:1000,revealOffset:250,gaze:0,lean:15000,
+    breathLevel:40,breathSpeed:120,exit:700,cooldown:250,previewHold:4000});
+  assert.equal(motionTiming(clips,timing,'reveal').duration,4949);
+  assert.equal(motionTiming(clips,timing,'lean').duration,12180);
+  const timeline=rehearsalTimeline(clips,timing);
+  const sequence=new Sequence();
+  sequence.seat(0,'once',timing);
+  for(const range of timeline.ranges){
+    if(range.start===range.end)continue;
+    sequence.tick(range.start,clips);
+    assert.equal(sequence.state.phase,range.phase);
+    assert.equal(rehearsalFrame(timeline,range.start,1).state.phase,range.phase);
+  }
+  const range=timeline.ranges.find(range=>range.phase==='revealing');
+  const cue=rehearsalFrame(timeline,range.start+400,4);
+  const a=actorFrame('mongdal',cue.state,cue.time,clips,timing);
+  const b=actorFrame('songaksi',cue.state,cue.time,clips,timing);
+  assert.equal(a.elapsed-b.elapsed,250);
+  assert.ok(a.rate<=1.6&&a.rate>1.59);
+  const hold=timeline.ranges.find(range=>range.phase==='holding');
+  const h=rehearsalFrame(timeline,hold.start+100,4);
+  assert.equal(actorFrame('songaksi',h.state,h.time,clips,timing).breathLevel,.4);
+  sequence.tick(timeline.total,clips);
+  assert.equal(sequence.state.phase,'idle');
+  assert.equal(sequence.seat(timeline.total+249,'auto',timing),false);
+});
+
+test('layout never stretches a character and requires an explicit switch to allow clipping',()=>{
+  const layout={x:93,y:55,scale:78,opacity:62,safe:true};
+  const safe=figureGeometry(layout,'dual',1920,1080);
+  const manual=figureGeometry({...layout,safe:false},'dual',1920,1080);
+  assert.equal(safe.clipping,true);
+  assert.ok(safe.x+safe.size/2<=1920);
+  assert.ok(manual.x+manual.size/2>1920);
+  const config=normalizeSettings();
+  const signature={x:.5,y:.63,torso:.28,aspect:4/3,roi:calibrationKey(config.roi,false),deviceId:'private'};
+  assert.equal(normalizeSettings({seatSignature:signature}).seatSignature.deviceId,undefined);
+  assert.equal(normalizeSettings({seatSignature:signature,mirror:true}).seatSignature,null);
 });

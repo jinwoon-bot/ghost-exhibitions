@@ -16,6 +16,7 @@
       <div><p class="eyebrow">전시 운영</p><h1>빈자리의 혼례</h1></div>
       <div class="header-actions"><span id="phase" class="state" role="status">대기</span><button id="blackout" class="blackout" title="단축키 B 또는 Esc">즉시 암전</button></div>
     </header>
+    <nav class="director-nav" aria-label="운영 화면 바로가기"><a href="#camera-title">카메라</a><a href="#preview-title">투사 미리보기</a><a href="#layout-title">인물 배치</a><a href="#timing-title">타이밍</a><a href="#rehearsal-title">재생</a><a href="#roi-settings">AI 설정</a><a href="#play-title">전시 제어</a><a href="#log-title">프로필</a></nav>
     <p id="lock-state" class="notice" hidden role="alert"></p>
     <div class="board" id="board" inert>
       <section class="panel camera-panel" aria-labelledby="camera-title">
@@ -41,22 +42,43 @@
           <div><dt>의자 점유 · 원시 / 필터</dt><dd id="confidence">–</dd><meter id="confidence-meter" min="0" max="1" value="0" aria-label="의자 점유 점수"></meter></div>
           <div><dt>의자 밝기 / 보정</dt><dd id="brightness">–</dd></div>
         </dl>
-        <div class="check-row"><label><input id="debug" type="checkbox"> 디버그 · 관절, 골격, 사람 영역 표시</label></div>
-        <details id="roi-settings">
-          <summary>의자 영역과 감지 조정</summary>
+        <div class="check-row"><label><input id="debug" type="checkbox" checked> 관절·골격·사람 영역·점유 근거 표시</label></div>
+        <dl id="pipeline" class="pipeline" aria-label="카메라와 감지 진단">
+          <div><dt>카메라</dt><dd id="diag-camera">–</dd></div><div><dt>영상 수신</dt><dd id="diag-frames">–</dd></div>
+          <div><dt>AI 모델</dt><dd id="diag-model">–</dd></div><div><dt>사람 감지</dt><dd id="diag-person">–</dd></div>
+          <div><dt>관절 추론</dt><dd id="diag-pose">–</dd></div><div><dt>의자 영역</dt><dd id="diag-roi">–</dd></div>
+          <div><dt>착석 자세</dt><dd id="diag-seated">–</dd></div><div><dt>현재 판정 방식</dt><dd id="diag-method">–</dd></div>
+        </dl>
+        <div id="roi-settings" class="camera-settings">
+          <div class="section-head"><h3>카메라와 AI 설정</h3><button id="pose-retry">AI 다시 시작</button></div>
           <p class="muted">프리뷰에서 앉은 관객의 머리부터 무릎까지 사각형으로 드래그하세요. 의자를 비우고 다시 보정하세요.</p>
           <div class="fields four" id="roi-fields"></div>
           <div class="fields two" id="detect-fields"></div>
           <div class="check-row"><label><input id="mirror" type="checkbox"> 화면 좌우 반전</label><label><input id="pose-filter" type="checkbox"> 자세 확인 사용</label><label><input id="dim-fallback" type="checkbox"> 저조도에서 배경 감지 보조</label></div>
-        </details>
+        </div>
+        <div class="calibration-wizard">
+          <div class="section-head"><h3>의자 보정 마법사</h3><span id="wizard-count" class="badge">1 / 7</span></div>
+          <p id="wizard-step" class="muted" role="status">카메라를 선택하고 시작하세요.</p>
+          <div class="button-row"><button id="wizard-back">이전</button><button id="wizard-next">다음</button><button id="wizard-saved" hidden>저장한 착석 기준 확인</button><button id="wizard-reset">처음부터</button></div>
+        </div>
       </section>
 
       <div class="stack">
         <section class="panel" aria-labelledby="preview-title">
           <div class="section-head"><h2 id="preview-title">실시간 투사 미리보기</h2><span id="preview-phase" class="badge">대기</span></div>
-          <div id="operator-preview" class="stage-preview" aria-label="통합 출력 미리보기"></div>
+          <div id="operator-preview" class="stage-preview" aria-label="선택한 투사 출력 미리보기"><div id="layout-overlay" hidden></div></div>
+          <span id="preview-tag" class="preview-tag" hidden></span>
           <dl class="active-assets"><div><dt>몽달귀신</dt><dd id="asset-mongdal">–</dd></div><div><dt>손각시</dt><dd id="asset-songaksi">–</dd></div></dl>
           <p id="preview-error" class="muted" role="status" hidden></p>
+        </section>
+        <section class="panel" aria-labelledby="rehearsal-title">
+          <div class="section-head"><h2 id="rehearsal-title">미리보기 플레이어</h2><span id="player-state" class="badge">대기</span></div>
+          <p class="muted">운영 화면에서만 재생하는 시뮬레이션입니다.</p>
+          <div class="button-row player-buttons"><button id="player-play" class="primary">전체 재생</button><button id="player-pause">일시 정지</button><button id="player-resume">계속</button><button id="player-restart">처음부터</button><button id="player-stop">정지</button></div>
+          <div class="button-row player-buttons"><button id="player-prev">이전 단계</button><button id="player-next">다음 단계</button><button id="player-fullscreen">미리보기 전체 화면</button><label class="check-inline"><input id="player-loop" type="checkbox"> 반복</label></div>
+          <div class="playhead"><label for="player-seek">재생 위치</label><output id="player-time">0.0초</output></div>
+          <input id="player-seek" type="range" min="0" max="1" value="0" step="20" aria-label="미리보기 타임라인 위치">
+          <div id="player-phases" class="phase-links" aria-label="미리보기 단계"></div>
         </section>
         <section class="panel" aria-labelledby="play-title">
           <div class="section-head"><h2 id="play-title">장면 제어</h2><span id="mode" class="badge">자동 감지</span></div>
@@ -80,18 +102,27 @@
           </div>
           <p class="muted">각 창을 프로젝터로 옮기고 <kbd>F</kbd>를 누르세요. <kbd>B</kbd>로 모든 출력을 암전합니다.</p>
           <p id="projector-message" class="muted" role="status"></p>
-          <details>
-            <summary>배치와 밝기 조정</summary>
-            <div class="check-row"><label><input id="swap" type="checkbox"> 좌우 출력 교환</label></div>
-            <div class="fields two"><label>출력<select id="layout-view"><option value="dual">통합</option><option value="left">왼쪽</option><option value="right">오른쪽</option></select></label>
-            <label>인물<select id="layout-actor"><option value="mongdal">몽달귀신</option><option value="songaksi">손각시</option></select></label></div>
-            <div class="fields two" id="layout-fields"></div>
-          </details>
         </section>
       </div>
 
+      <section class="panel bottom" aria-labelledby="layout-title">
+        <div class="section-head"><h2 id="layout-title">인물 위치와 크기</h2><button id="layout-toggle" aria-pressed="false">미리보기에서 위치 편집</button></div>
+        <div class="layout-toolbar fields two"><label>조정할 출력<select id="layout-view"><option value="dual">통합 · 빔 1대</option><option value="left">왼쪽 출력</option><option value="right">오른쪽 출력</option></select></label><label class="check-inline"><input id="swap" type="checkbox"> 좌우 출력 교환</label></div>
+        <div id="layout-fields" class="character-fields"></div>
+        <p id="layout-warning" class="muted" role="status"></p>
+      </section>
+
+      <section class="panel bottom" aria-labelledby="timing-title">
+        <div class="section-head"><h2 id="timing-title">애니메이션 타이밍</h2><button id="timing-reset">기본 타이밍 복원</button></div>
+        <div id="timing-fields" class="director-fields"></div>
+        <p class="muted">시간 변경은 다음 관객부터 실제 투사에 적용됩니다. 미리보기에는 즉시 적용됩니다.</p>
+        <p id="timing-warning" class="muted" role="status"></p>
+      </section>
+
       <section class="panel bottom" aria-labelledby="log-title">
-        <div class="section-head"><h2 id="log-title">운영 기록</h2><div class="button-row"><button id="preset">Dark Exhibition — Chair Spotlight</button><button id="original-preset">기존 기본값</button><button id="export">설정 내보내기</button><label class="button" for="import">설정 가져오기</label><input type="file" id="import" accept=".json,application/json" hidden></div></div>
+        <div class="section-head"><h2 id="log-title">설정과 운영 기록</h2><div class="button-row"><button id="original-preset">기본 설정 복원</button><button id="export">설정 내보내기</button><button id="import-trigger">설정 가져오기</button><input type="file" id="import" accept=".json,application/json" hidden></div></div>
+        <div class="profile-row"><label>설정 프로필<select id="profiles"></select></label><button id="profile-load">불러오기</button><label>새 이름<input type="text" id="profile-name" maxlength="40"></label><button id="profile-save">이름으로 저장</button></div>
+        <p id="profile-status" class="muted" role="status"></p>
         <ol class="event-log" id="log" aria-label="최근 전시 기록"></ol>
       </section>
     </div>

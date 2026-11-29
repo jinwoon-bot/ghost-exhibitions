@@ -1,4 +1,5 @@
-import {actorForView, actorFrame, actors, clipKinds, clamp, heartbeatMs, normalizeSettings, now, snapshotKey, validSnapshot} from './core.mjs';
+import {actorForView,actorFrame,actors,clipKinds,clamp,figureGeometry,heartbeatMs,normalizeSettings,now,snapshotKey,validSnapshot,visiblePhase} from './core.mjs';
+import {normalizeTiming} from './timeline.mjs';
 
 function videoElement(clip, report) {
   const video = document.createElement('video');
@@ -18,6 +19,7 @@ class Figure {
     this.report = report;
     this.root = document.createElement('div');
     this.root.className = 'figure';
+    this.root.dataset.actor=actor;
     this.stills = new Map();
     for (const still of ['covered', actor === 'mongdal' ? 'scroll_lowered' : 'gaze', actor === 'mongdal' ? 'lean_with_scroll' : 'lean']) {
       const element = new Image();
@@ -43,10 +45,8 @@ class Figure {
   }
 
   position(layout, view, width, height) {
-    const x = width * layout.x / 100;
-    const y = height * layout.y / 100;
-    const size = Math.min(height * layout.scale / 100, width * (view === 'dual' ? .56 : 1),
-      2 * Math.min(x, width - x, y, height - y));
+    const {x,y,size}=figureGeometry(layout,view,width,height);
+    this.maxOpacity=layout.opacity/100;
     Object.assign(this.root.style, {left: `${x}px`, top: `${y}px`, width: `${size}px`, height: `${size}px`,
       filter: `brightness(${layout.brightness}%)`});
   }
@@ -56,6 +56,8 @@ class Figure {
     this.active?.pause?.();
     this.active?.classList.remove('shown');
     this.active=null;
+    this.underlay?.classList.remove('shown');
+    this.underlay=null;
     this.progress = null;
   }
 
@@ -68,7 +70,7 @@ class Figure {
       this.progress=null;
       this.session=session;
     }
-    const video = useStills ? null : this.videos.get(frame.kind);
+    const video=useStills||frame.breathLevel===0?null:this.videos.get(frame.kind);
     const still = this.stills.get(useStills && frame.elapsed >= 0 ? frame.end ?? frame.still : frame.still);
     const anchor = this.anchors.get(frame.anchor);
     const fallback = !useStills && anchor?.complete && anchor.naturalWidth ? anchor : still;
@@ -81,7 +83,7 @@ class Figure {
         const t = frame.elapsed * rate / 1000;
         const last = Math.max(0, duration - 1/48);
         const desired = frame.loop ? t % duration : Math.min(t, last);
-        const holding = frame.hold || (!frame.loop && t >= last);
+        const holding = frame.hold || frame.frozen || (!frame.loop && t >= last);
         const delta = Math.abs(video.currentTime - desired);
         const drift = frame.loop ? Math.min(delta, Math.abs(duration - delta)) : delta;
         video.loop = Boolean(frame.loop);
@@ -120,7 +122,15 @@ class Figure {
       this.active = surface;
       this.active?.classList.add('shown');
     }
-    this.root.style.opacity = String(clamp(frame.alpha, 0, 1));
+    const mixing=video&&surface===video&&frame.breathLevel<1&&anchor?.naturalWidth;
+    const underlay=mixing?anchor:null;
+    if(this.underlay!==underlay){
+      if(this.underlay!==this.active)this.underlay?.classList.remove('shown');
+      this.underlay=underlay;
+    }
+    this.underlay?.classList.add('shown');
+    if(surface)surface.style.opacity=mixing?String(frame.breathLevel):'1';
+    this.root.style.opacity=String(clamp(frame.alpha*(this.maxOpacity??1),0,1));
   }
 
   asset() {
@@ -129,9 +139,9 @@ class Figure {
   }
 }
 
-export function runProjection(view, media, channel, {root=document.querySelector('#projection'), monitor=false, onStatus}={}) {
+export function runProjection(view,media,channel,{root=document.querySelector('#projection'),monitor=false,onStatus,readPresentation}={}) {
   const id = crypto.randomUUID();
-  let snapshot, settings = normalizeSettings(), viewKey;
+  let snapshot,settings=normalizeSettings(),timing=normalizeTiming(),viewKey,currentView=view;
   const errors = new Set();
   const report = message => errors.add(message);
   const figures = Object.fromEntries(actors.map(actor => [actor, new Figure(actor, media, report)]));
@@ -143,6 +153,7 @@ export function runProjection(view, media, channel, {root=document.querySelector
   const update = message => {
     if (!validSnapshot(message, now()) || (snapshot && message.at < snapshot.at)) return;
     snapshot = message;
+    timing=normalizeTiming(message.timing??message.settings?.timing);
     if (message.revision !== viewKey) {
       viewKey = message.revision;
       settings = normalizeSettings(message.settings);
@@ -152,9 +163,9 @@ export function runProjection(view, media, channel, {root=document.querySelector
   };
   function place() {
     for (const actor of actors) {
-      const layout = settings.layout[view][actor];
-      const position = view === 'dual' && settings.swap ? {...layout, x: 100 - layout.x} : layout;
-      figures[actor].position(position, view, root.clientWidth, root.clientHeight);
+      const layout=settings.layout[currentView][actor];
+      const position=currentView==='dual'&&settings.swap?{...layout,x:100-layout.x}:layout;
+      figures[actor].position(position,currentView,root.clientWidth,root.clientHeight);
     }
   }
   const readStored = () => {
@@ -183,11 +194,22 @@ export function runProjection(view, media, channel, {root=document.querySelector
   });
   function renderFrame() {
     const time = now();
-    const visible = validSnapshot(snapshot, time) && !snapshot.blackout && (snapshot.preview || media.complete);
-    const targets = actorForView(view, settings.swap);
+    const presentation=readPresentation?.();
+    const wantedView=presentation?.view??view;
+    if(wantedView!==currentView){currentView=wantedView;place();}
+    const live=validSnapshot(snapshot,time)&&!snapshot.blackout&&(snapshot.preview||media.complete);
+    const simulated=presentation?.playback;
+    const state=simulated?.state??snapshot?.state;
+    const guide=presentation?.guide&&!simulated&&(!live||!visiblePhase(state?.phase)&&state?.phase!=='exiting');
+    const targets=actorForView(currentView,settings.swap);
     for (const actor of actors) {
       const figure = figures[actor];
-      if (visible && targets.includes(actor)) figure.show(actorFrame(actor, snapshot.state, time, media), snapshot.preview,snapshot.state.session,time);
+      if(guide&&targets.includes(actor)){
+        figure.show({still:actor==='mongdal'?'mongdal_scroll_lowered':'songaksi_gaze',anchor:'gaze',alpha:1},false,'layout',time);
+      }else if((live||simulated)&&state&&targets.includes(actor)){
+        const frame=actorFrame(actor,state,simulated?.time??time,media,simulated?presentation.timing:timing);
+        figure.show({...frame,frozen:simulated?.paused},!simulated&&snapshot.preview,state.session,time);
+      }
       else figure.hide();
     }
   }
@@ -196,7 +218,7 @@ export function runProjection(view, media, channel, {root=document.querySelector
     requestAnimationFrame(render);
   };
   const watchdog = () => {
-    if (!validSnapshot(snapshot, now())) for (const figure of Object.values(figures)) figure.hide();
+    if (!monitor&&!validSnapshot(snapshot, now())) for (const figure of Object.values(figures)) figure.hide();
   };
   readStored();
   place();
@@ -204,7 +226,7 @@ export function runProjection(view, media, channel, {root=document.querySelector
   setInterval(presence, 1000);
   setInterval(watchdog, heartbeatMs);
   requestAnimationFrame(render);
-  return update;
+  return {update,refresh:renderFrame};
 }
 
 export async function verifyMedia(media) {

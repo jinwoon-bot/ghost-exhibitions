@@ -45,7 +45,7 @@ export class Occupancy {
     this.lastAt = at;
     const {x, y, w, h} = this.settings.roi;
     const left = Math.floor(x * width), top = Math.floor(y * height);
-    const right = Math.ceil((x + w) * width), bottom = Math.ceil((y + h) * height);
+    const right=Math.min(width,Math.ceil((x+w)*width)),bottom=Math.min(height,Math.ceil((y+h)*height));
     const count = (right - left) * (bottom - top);
     let total = 0, lit = 0;
     for (let row = top; row < bottom; row++) {
@@ -94,24 +94,25 @@ export class Occupancy {
         if (Math.abs(luma[i] - mean[i] - correction) > Math.max(floor, noise[i] * 3 + 5)) mask[i] = 1;
       }
     }
-    const evidence = this.spatial(mask, width, left, top, right, bottom);
+    const evidence = this.spatial(mask,width,height,left,top,right,bottom);
     const raw = clamp((evidence.coverage * 1.65 + evidence.torso * .75 + evidence.seat * .55) *
       clamp(evidence.rows * 1.45, .24, 1), 0, 1);
     const smoothing = 1 - Math.exp(-dt / (this.occupied ? 230 : 170));
     this.confidence += (raw - this.confidence) * smoothing;
 
     const strongPose = this.settings.poseFilter && poseFresh && pose.seated && pose.reliable !== false;
-    const veto = this.settings.poseFilter && poseFresh && pose.reliable && !pose.seated;
+    const veto = this.settings.poseFilter && poseFresh && pose.reliable && !pose.seated && (pose.inChair||!this.occupied);
+    const partial=this.settings.poseFilter&&poseFresh&&pose.partialSeat&&!veto;
     const poseFallback = this.settings.poseFilter && this.settings.dimFallback && !veto && !strongPose &&
       Math.min(brightness, this.background.brightness) < 20;
-    const method = strongPose ? 'hybrid' : poseFallback ? 'dim-fallback' : this.settings.poseFilter ? 'pose-wait' : 'background';
-    const entryThreshold = Math.min(.95, this.settings.enter + (poseFallback ? .12 : 0));
-    const entryHold = this.settings.enterMs + (poseFallback ? 650 : 0);
+    const method = strongPose?'hybrid':partial?'partial-hybrid':poseFallback?'dim-fallback':this.settings.poseFilter?'pose-wait':'background';
+    const entryThreshold = Math.min(.95,this.settings.enter+(poseFallback&&!partial ? .12 : 0));
+    const entryHold = this.settings.enterMs+(partial?380:poseFallback?650:0);
     const fused = strongPose ? Math.max(this.confidence, .60*(pose.confidence??.8)+.40*this.confidence+.15) : this.confidence;
     const shaped = evidence.torso > .15 && evidence.seat > .16 && evidence.rows > (poseFallback ? .52 : .32);
     const supported = strongPose ? evidence.coverage >= .055 && this.confidence >= .13 : shaped;
     const candidate = !this.occupied && supported && fused >= entryThreshold &&
-      (strongPose || poseFallback || !this.settings.poseFilter);
+      (strongPose||partial||poseFallback||!this.settings.poseFilter);
     this.pendingAt = candidate ? (this.pendingAt ?? at) : null;
     if (this.pendingAt !== null && at - this.pendingAt >= entryHold) {
       this.occupied = true;
@@ -162,9 +163,10 @@ export class Occupancy {
     return {status: 'calibrated'};
   }
 
-  spatial(mask, width, left, top, right, bottom) {
+  spatial(mask,width,height,left,top,right,bottom) {
     const columns = right - left, rows = bottom - top;
     let foreground = 0, torso = 0, seat = 0, torsoSize = 0, seatSize = 0, activeRows = 0;
+    let x0=right,y0=bottom,x1=left,y1=top;
     for (let y = top; y < bottom; y++) {
       const band = (y - top + .5) / rows;
       let rowCount = 0;
@@ -179,6 +181,7 @@ export class Occupancy {
           (y > top ? mask[i - width] : 0) + (y + 1 < bottom ? mask[i + width] : 0);
         if (!mask[i] || neighbors < 2) continue;
         foreground++;
+        x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x+1);y1=Math.max(y1,y+1);
         rowCount++;
         if (inTorso) torso++;
         if (atSeat) seat++;
@@ -186,7 +189,8 @@ export class Occupancy {
       if (rowCount > columns * .17) activeRows++;
     }
     return {coverage: foreground / (rows * columns), torso: torso / Math.max(1, torsoSize),
-      seat: seat / Math.max(1, seatSize), rows: activeRows / rows};
+      seat:seat/Math.max(1,seatSize),rows:activeRows/rows,
+      evidenceBox:foreground>=rows*columns*.035?{x:x0/width,y:y0/height,width:(x1-x0)/width,height:(y1-y0)/height}:null};
   }
 
   measureMotion(luma) {
