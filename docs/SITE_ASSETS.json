@@ -1407,8 +1407,8 @@
     },
     {
       "path": "works/human-portrait/app.mjs",
-      "bytes": 13554,
-      "sha256": "9e891a0b19eb25bb64046bbab0fb61ace54cfb592f61cd1fe8e87680b9e6b34e"
+      "bytes": 15977,
+      "sha256": "e41da4dfd8a80d023ffbdab07ede7d05de9661824854a1cbdf64b2eb5b21af41"
     },
     {
       "path": "works/human-portrait/assets/eyes.json",
@@ -1416,9 +1416,24 @@
       "sha256": "765bd6cc3e61ed9833d9c0f841ecc63cfb1ad77233dd52412dce6c52ffeeaff2"
     },
     {
+      "path": "works/human-portrait/assets/gwan_blank_eyes.png",
+      "bytes": 1760260,
+      "sha256": "ec31c5a35265c35e87f5985731e74eb255a41f6724f62eb882241803133a9e85"
+    },
+    {
+      "path": "works/human-portrait/assets/gwan_original.png",
+      "bytes": 1845818,
+      "sha256": "687c5862269f3dd9112f8aa418d85b52078e8344dc64846cf32d699461d36a48"
+    },
+    {
       "path": "works/human-portrait/assets/portrait-human.webp",
       "bytes": 553234,
       "sha256": "319c4c8316df5f248da323d258dd85cc35b73db94fc4deefb4fd2c1a55c74544"
+    },
+    {
+      "path": "works/human-portrait/assets/pupils.svg",
+      "bytes": 496,
+      "sha256": "262323b51ac82a81ad9ec175ca9a1c1955488bc908eb7eb3ddc33b48c23ebe5f"
     },
     {
       "path": "works/human-portrait/audience.mjs",
@@ -1426,14 +1441,19 @@
       "sha256": "d744d984f09ee767716c68cf2bb96b8dc0f5110611acf2a9f50b4d0db1d9e255"
     },
     {
+      "path": "works/human-portrait/gwan.mjs",
+      "bytes": 2779,
+      "sha256": "54fd33f351cce581a5d69260ddb82706fa38f745248c952b86ea0151d7937ad5"
+    },
+    {
       "path": "works/human-portrait/index.html",
-      "bytes": 4290,
-      "sha256": "af74854f15772f951b27b76471b01a1ed56db82b05331e10be0b0ae429cf6eaa"
+      "bytes": 5564,
+      "sha256": "187c71b9409db247efb1630ccfeaafc1c38f28db816760f6258b1e8e6d217c2f"
     },
     {
       "path": "works/human-portrait/style.css",
-      "bytes": 475,
-      "sha256": "7c3eb7b68547774433428997034206dca7de3099d65f8e4e81727417efa3da90"
+      "bytes": 918,
+      "sha256": "0b9137e21d4c5da4fde47c472c5fbfadef00a5619815809c134eda3ed54930a5"
     },
     {
       "path": "works/human-portrait/vision.js",
