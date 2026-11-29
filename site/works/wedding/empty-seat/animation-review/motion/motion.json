@@ -2,15 +2,15 @@
   "mongdal": {
     "reveal": 72,
     "gaze": 22,
-    "lean": 39,
-    "inspect": 29,
+    "lean": 33,
+    "inspect": 22,
     "hold": 142
   },
   "songaksi": {
     "reveal": 100,
     "gaze": 27,
-    "lean": 36,
-    "inspect": 29,
+    "lean": 30,
+    "inspect": 22,
     "hold": 121
   }
 }

@@ -19,3 +19,5 @@ node --test tools/check-empty-seat-animation.mjs tools/check-empty-wedding-seat.
 ```
 
 ZIP 내부에서는 세 번째 명령의 `--review-sequence`에 루트의 `review-sequence.js`를 지정합니다. 브라우저로 검토할 때는 재생성된 `motion` 폴더를 검토 화면 옆에 둡니다. 소스 생성 명령은 브라우저나 기존 작품의 카메라 감지에 영향을 주지 않습니다.
+
+MP4 미리보기는 인접 프레임 사이의 움직임을 보간해 60fps로 만듭니다. 합성 영상만 출력할 때는 미리보기 명령에 `--combined-only`를 붙입니다.

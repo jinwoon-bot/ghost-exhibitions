@@ -51,12 +51,12 @@ def video_frames(ffmpeg, path, start, stop, framing="null"):
     return output
 
 
-def encode(ffmpeg, frames, output, width=SIZE, height=SIZE, quality=17):
+def encode(ffmpeg, frames, output, width=SIZE, height=SIZE, quality=17, frame_rate=FPS):
     command = [
         ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo",
-        "-pixel_format", "bgr24", "-video_size", f"{width}x{height}", "-framerate", str(FPS), "-i", "-",
+        "-pixel_format", "bgr24", "-video_size", f"{width}x{height}", "-framerate", str(frame_rate), "-i", "-",
         "-an", "-c:v", "libx264", "-preset", "fast", "-crf", str(quality), "-threads", "4", "-pix_fmt", "yuv420p",
-        "-g", "24", "-keyint_min", "12", "-movflags", "+faststart", str(output),
+        "-g", str(frame_rate), "-keyint_min", str(frame_rate//2), "-movflags", "+faststart", str(output),
     ]
     with subprocess.Popen(command, stdin=subprocess.PIPE) as process:
         try:
@@ -117,13 +117,31 @@ def choose_join(reveal, attention, reference, min_reveal, options):
                + .012*(pair[0]-min_reveal) + .010*(pair[1]-options.start))
 
 
-def stabilize_incoming(previous, frames, count=9):
+def scroll_shift(previous, registered):
+    """Register the fabric and both hands as one object across the frontal cut."""
+    before,after=(cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY) for frame in (previous,registered))
+    window=after[305:426,279:439]
+    template=before[340:384,304:414]
+    correlation=cv2.matchTemplate(window,template,cv2.TM_CCOEFF_NORMED)
+    _,score,_,(x,y)=cv2.minMaxLoc(correlation)
+    if score<.72:
+        return 0,0
+    mask=(1-smooth((np.abs(Xn-.50)-.12)/.10))*smooth((Yn-.38)/.078)*(1-smooth((Yn-.58)/.11))
+    return (x-25)*mask,(y-35)*mask
+
+
+def stabilize_incoming(previous, frames, count=9, match_scroll=False):
     """Short single-layer registration at the join. Each moving face comes from one take."""
     first=frames[0]
     displacement=cv2.GaussianBlur(flow(previous,first),(0,0),3.5)
     motion_limit=1-smooth((Yn-.76)/.15)
     dx,dy=(np.clip(displacement[:,:,axis],-23,23)*motion_limit for axis in (0,1))
     registered=remap(first,dx,dy)
+    if match_scroll:
+        cloth_x,cloth_y=scroll_shift(previous,registered)
+        dx+=cloth_x
+        dy+=cloth_y
+        registered=remap(first,dx,dy)
     gap=previous.astype(np.float32)-registered.astype(np.float32)
     # Ease exposure at the cut. Only the costume gets the shorter tonal patch.
     # Face and ornaments retain the incoming take's pixels throughout.
@@ -178,15 +196,15 @@ def build_motion(actor, ffmpeg, inputs, output):
     foot_lock=1-smooth((Yn-.84)/.095)
     reveal_frames=[blend_region(aligned(frame,reveal_alignment),ground,foot_lock) for frame in reveal[:left+1]]
     look_frames=[blend_region(aligned(frame,look_alignment),ground,foot_lock) for frame in attention[right:]]
-    look_frames=list(stabilize_incoming(reveal_frames[-1],look_frames))
+    look_frames=list(stabilize_incoming(reveal_frames[-1],look_frames,match_scroll=not bride))
     boundary=max(3,split-look_start-right)
     lean_cut=lean_end-look_start-right
     second_look=list(soften_short_look(look_frames[lean_cut:],22))
     clips={
         "reveal":lengthen_ends(reveal_frames,1,2),
         "gaze":[reveal_frames[-1]]+look_frames[:boundary+1],
-        "lean":lengthen_ends(look_frames[boundary:lean_cut+1],0,6),
-        "inspect":lengthen_ends(second_look,3,4),
+        "lean":look_frames[boundary:lean_cut+1],
+        "inspect":second_look,
     }
     anchors={"covered":clips["reveal"][0],"front":clips["reveal"][-1],
              "gaze":clips["gaze"][-1],"lean":clips["lean"][-1],"inspect":clips["inspect"][-1]}
