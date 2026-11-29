@@ -13,11 +13,14 @@ test('both characters start concealed and appear without changing stage alpha ou
   assert.equal(frameAt(2.25,defaults,'songaksi').phase,'wait');
 });
 
-test('frontal gaze precedes recognition and leaning with a deliberate offset',()=>{
+test('frontal gaze precedes leaning and a single inward second look with a deliberate offset',()=>{
   for(const actor of actors) {
     const chart=stages(defaults,actor);
-    assert.deepEqual(chart.map(stage=>stage.phase),['wait','appear','reveal','front','gaze','lean','hold']);
+    assert.deepEqual(chart.map(stage=>stage.phase),['wait','appear','reveal','front','gaze','lean','inspect','hold']);
     for(const {phase,begin} of chart.slice(1)) assert.equal(frameAt(begin,defaults,actor).phase,phase);
+    const secondLook=chart.find(stage=>stage.phase==='inspect');
+    assert.equal(frameAt(secondLook.end-.02,defaults,actor).phase,'inspect');
+    assert.equal(frameAt(secondLook.end+.02,defaults,actor).phase,'hold');
   }
   const first=stages(defaults,'mongdal').find(stage=>stage.phase==='gaze');
   const second=stages(defaults,'songaksi').find(stage=>stage.phase==='gaze');

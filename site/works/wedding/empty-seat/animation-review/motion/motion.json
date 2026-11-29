@@ -3,12 +3,14 @@
     "reveal": 72,
     "gaze": 22,
     "lean": 39,
-    "hold": 154
+    "inspect": 29,
+    "hold": 142
   },
   "songaksi": {
     "reveal": 100,
     "gaze": 27,
     "lean": 36,
-    "hold": 133
+    "inspect": 29,
+    "hold": 121
   }
 }

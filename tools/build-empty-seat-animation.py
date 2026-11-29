@@ -142,8 +142,17 @@ def stabilize_incoming(previous, frames, count=9):
 
 
 def lengthen_ends(frames, leading, trailing):
-    """Pad a few frames at the clip boundaries so the motion can settle into the hold."""
     return [frames[0]]*leading + frames + [frames[-1]]*trailing
+
+
+def soften_short_look(frames, count):
+    """Slow an uninterrupted take, interpolating only between adjacent source frames."""
+    for step in range(count):
+        index=step/(count-1)*(len(frames)-1)
+        before=int(index)
+        after=min(before+1,len(frames)-1)
+        fraction=index-before
+        yield cv2.addWeighted(frames[before],1-fraction,frames[after],fraction,0)
 
 
 def build_motion(actor, ffmpeg, inputs, output):
@@ -153,12 +162,12 @@ def build_motion(actor, ffmpeg, inputs, output):
     reveal_start,reveal_stop=(31,151) if bride else (23,92)
     reveal=video_frames(ffmpeg, assets / f"{actor}_reveal.mp4", reveal_start, reveal_stop)
     if bride:
-        look_start,look_stop,split=(52,107,77)
+        look_start,split,lean_end,look_stop=(52,77,106,126)
         attention=video_frames(ffmpeg,assets/"songaksi_lean.mp4",look_start,look_stop)
     else:
         # The first half leans away from the chair. Use the real return to front
         # and the continuous inward move from the supplied portrait take.
-        look_start,look_stop,split=(123,181,148)
+        look_start,split,lean_end,look_stop=(123,148,180,190)
         attention=video_frames(ffmpeg,inputs/"mongdal_head_extra.mp4",look_start,look_stop,
                                "pad=ih:ih:(ow-iw)/2:0:black")
     minimum=(127 if bride else 87)-reveal_start
@@ -171,13 +180,16 @@ def build_motion(actor, ffmpeg, inputs, output):
     look_frames=[blend_region(aligned(frame,look_alignment),ground,foot_lock) for frame in attention[right:]]
     look_frames=list(stabilize_incoming(reveal_frames[-1],look_frames))
     boundary=max(3,split-look_start-right)
+    lean_cut=lean_end-look_start-right
+    second_look=list(soften_short_look(look_frames[lean_cut:],22))
     clips={
         "reveal":lengthen_ends(reveal_frames,1,2),
         "gaze":[reveal_frames[-1]]+look_frames[:boundary+1],
-        "lean":lengthen_ends(look_frames[boundary:],0,6),
+        "lean":lengthen_ends(look_frames[boundary:lean_cut+1],0,6),
+        "inspect":lengthen_ends(second_look,3,4),
     }
     anchors={"covered":clips["reveal"][0],"front":clips["reveal"][-1],
-             "gaze":clips["gaze"][-1],"lean":clips["lean"][-1]}
+             "gaze":clips["gaze"][-1],"lean":clips["lean"][-1],"inspect":clips["inspect"][-1]}
     for name,frame in anchors.items():
         cv2.imwrite(str(output / f"{actor}_{name}.png"),frame)
     for name,frames in clips.items():
@@ -186,17 +198,29 @@ def build_motion(actor, ffmpeg, inputs, output):
     return {name:len(frames) for name,frames in clips.items()}
 
 
-def breathing(actor, lean):
-    count = 154 if actor == "mongdal" else 133
-    torso = np.exp(-((Xn-.50)/.165)**2-((Yn-.39)/.115)**2)
-    sleeves = (np.exp(-((Xn-.37)/.075)**2)+np.exp(-((Xn-.63)/.075)**2))*np.exp(-((Yn-.47)/.14)**2)
-    fixed = smooth((Yn-.235)/.10)*(1-smooth((Yn-.57)/.16))
+def breath_frames(actor):
+    return 142 if actor == "mongdal" else 121
+
+
+def breathing(actor, pose):
+    count=breath_frames(actor)
+    axis=.52 if actor=="mongdal" else .46
+    front=np.exp(-((Xn-axis)/.19)**2-((Yn-.34)/.13)**2)
+    left=np.exp(-((Xn-axis+.125)/.088)**2-((Yn-.48)/.17)**2)
+    right=np.exp(-((Xn-axis-.13)/.088)**2-((Yn-.50)/.17)**2)
+    fabric_band=smooth((Yn-.31)/.12)
+    grounded=smooth((Yn-.218)/.095)*(1-smooth((Yn-.60)/.14))
     for index in range(count):
-        phase = math.tau * index / (count-1)
-        rise = .5-.5*math.cos(phase)
-        flutter = math.sin(phase)*rise
-        yield black_plate(remap(lean, fixed*(Xn-.50)*(8*rise*torso+5*flutter*sleeves),
-                                fixed*(1.5*rise*torso+.9*flutter*sleeves)))
+        position=index/(count-1)
+        # The inhale is a little shorter than the settling exhale.
+        cycle=(position/.41 if position<.41 else (1-position)/.59)
+        lift=float(smooth(cycle))
+        phase=math.tau*position
+        cloth_a=lift*math.sin(phase-.48)
+        cloth_b=lift*math.sin(phase-.98)
+        dx=grounded*(-28*(Xn-axis)*front*lift+fabric_band*(3.0*left*cloth_a-3.25*right*cloth_b))
+        dy=grounded*(4.2*front*lift+fabric_band*(1.1*left*cloth_a+1.6*right*cloth_b))
+        yield black_plate(remap(pose,dx,dy))
 
 
 def main():
@@ -215,9 +239,9 @@ def main():
     actors = ACTORS if args.actor == "both" else (args.actor,)
     for actor in actors:
         if args.hold_only:
-            lean = load_still(args.output / f"{actor}_lean.png")
-            encode(args.ffmpeg, breathing(actor, lean), args.output / f"{actor}_hold.mp4")
-            data[actor]["hold"] = 154 if actor == "mongdal" else 133
+            pose=load_still(args.output / f"{actor}_inspect.png")
+            encode(args.ffmpeg, breathing(actor, pose), args.output / f"{actor}_hold.mp4",quality=15)
+            data[actor]["hold"]=breath_frames(actor)
         else:
             data[actor] = build_motion(actor, args.ffmpeg, args.input, args.output)
         print(f"{actor}: {data[actor]}", flush=True)

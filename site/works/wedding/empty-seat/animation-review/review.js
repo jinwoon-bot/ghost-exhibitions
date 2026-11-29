@@ -7,10 +7,11 @@
   const stageWidth=stage.width, stageHeight=stage.height;
   const names={mongdal:'몽달귀신',songaksi:'손각시'};
   const settingsLabels={wait:'착석 후 대기',appear:'등장 페이드',reveal:'얼굴 공개',front:'정면 유지',gaze:'시선 이동',
-    lean:'기울임',breath:'호흡 강도',exit:'이탈 페이드',offset:'손각시 시차'};
+    lean:'기울임',inspect:'관객 다시 보기',breath:'호흡 강도',exit:'이탈 페이드',offset:'손각시 시차'};
   const layoutsDefault={mongdal:{x:21,y:53,scale:48},songaksi:{x:79,y:53,scale:48}};
-  const stills={appear:'covered',front:'front',reveal:'covered',gaze:'front',lean:'gaze',hold:'lean'};
-  const tracks=['reveal','gaze','lean','hold'];
+  const stills={appear:'covered',front:'front',reveal:'covered',gaze:'front',lean:'gaze',inspect:'lean',hold:'inspect'};
+  const tracks=['reveal','gaze','lean','inspect','hold'];
+  const mediaCount=actors.length*tracks.length;
   const status=get('media-status');
   const failures=new Set();
   let ready=0;
@@ -20,11 +21,11 @@
 
   function tally() {
     status.textContent=failures.size?'영상 로드 오류 · '+[...failures].join(', '):
-      ready===8?'영상 8개 준비 완료':`영상 불러오는 중 · ${ready}/8`;
+      ready===mediaCount?`영상 ${mediaCount}개 준비 완료`:`영상 불러오는 중 · ${ready}/${mediaCount}`;
   }
   for(const who of actors) {
     const pictures={};
-    for(const name of ['covered','front','gaze','lean']) {
+    for(const name of new Set(Object.values(stills))) {
       const img=new Image();
       img.addEventListener('error',()=>{failures.add(`${who} ${name} 이미지`);tally();});
       img.src=`motion/${who}_${name}.png`;

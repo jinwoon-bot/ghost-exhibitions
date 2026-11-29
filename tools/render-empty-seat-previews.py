@@ -13,7 +13,7 @@ production = runpy.run_path(str(Path(__file__).with_name("build-empty-seat-anima
 encode = production["encode"]
 FPS = production["FPS"]
 ACTORS = production["ACTORS"]
-DEMO_HOLD = 5.8
+DEMO_HOLD = 6.4
 
 
 def load_motion(ffmpeg, directory, actor, counts):
@@ -33,7 +33,7 @@ def load_motion(ffmpeg, directory, actor, counts):
 def stages(timing, actor):
     offset = timing["offset"] if actor == "songaksi" else 0
     return [(phase,timing[phase]+(offset*.54 if phase=="wait" else offset*.46 if phase=="front" else 0))
-            for phase in ("wait","appear","reveal","front","gaze","lean")]
+            for phase in ("wait","appear","reveal","front","gaze","lean","inspect")]
 
 
 def sample(motion, timing, chart, second):
