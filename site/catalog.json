@@ -79,5 +79,14 @@
     "standalone": true,
     "extra": "works/sondol-wind-empty-water/index.html",
     "extraLabel": "빈 물길판 열기"
+  },
+  {
+    "id": "jangsan",
+    "title": "장산범",
+    "tagline": "숲을 지나온 전화벨.",
+    "description": "관객을 감지하면 장산범이 다가옵니다. 전화벨이 울리고 수화기를 들면 장산범의 목소리가 들립니다.",
+    "input": "카메라 · 수화기",
+    "entry": "works/jangsan/index.html",
+    "standalone": true
   }
 ]

@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>장산범 · 수화기</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:system-ui,'Malgun Gothic',sans-serif;color:#ccc}
+#stage{position:fixed;inset:0;width:100vw;height:100vh;display:block}
+body.hidecur{cursor:none}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#000;z-index:30;cursor:pointer;font-size:18px}
+#start small{color:#777;font-size:13px}
+#panel{position:fixed;top:0;right:0;width:390px;height:100vh;overflow:auto;background:rgba(8,10,12,.95);border-left:1px solid #333;padding:12px 14px 40px;box-sizing:border-box;z-index:20;font-size:12.5px;display:none}
+#panel.on{display:block}
+#panel h3{margin:14px 0 6px;font-size:13px;color:#8fd;border-bottom:1px solid #2a2a2a;padding-bottom:3px}
+#panel label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:5px 0}
+#panel select,#panel input[type=file]{max-width:210px;font-size:12px;background:#111;color:#ccc;border:1px solid #333}
+#panel input[type=range]{width:150px}
+#panel button{background:#1b2a2a;color:#cfe;border:1px solid #2f4f4f;padding:5px 8px;margin:2px;cursor:pointer;font-size:12px}
+#panel button:hover{background:#264040}
+canvas.prev{width:100%;background:#111;border:1px solid #333;display:block;margin-top:4px}
+#roiCv{cursor:crosshair}
+#stat{font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.55;background:#0d0d0d;padding:6px 8px;border:1px solid #222;white-space:pre}
+.meter{height:8px;background:#222;position:relative;margin:4px 0}
+.meter i{position:absolute;left:0;top:0;bottom:0;background:#4c9}
+.meter b{position:absolute;top:-3px;bottom:-3px;width:2px;background:#f55}
+.hint{color:#777;font-size:11.5px;line-height:1.5}
+</style>
+</head>
+<body class="hidecur">
+<canvas id="stage"></canvas>
+<div id="start">▶ 클릭해서 시작<small>H: 설정 패널 · F: 전체화면</small></div>
+
+<div id="panel">
+  <div id="stat">-</div>
+
+  <h3>카메라</h3>
+  <label>사람 인식 <select id="selPersonCam"></select></label>
+  <label>수화기 영역 감시 <select id="selPhoneCam"></select></label>
+
+  <h3>소리 출력</h3>
+  <label>스피커 (전체 소리) <select id="selScreenSink"></select></label>
+  <label>수화기 (AUX) <select id="selPhoneSink"></select></label>
+  <label>전화벨 나오는 곳 <select id="ringOut"><option value="speaker">스피커</option><option value="aux">수화기(AUX)</option></select></label>
+  <div class="hint">수화기(AUX): 이상한 소리 + 장산범 목소리(final.mp4)<br>스피커: 전화벨 · 지지직 · 저음 · TV 꺼지는 소리</div>
+  <label>장산범 목소리를 스피커에도 <input type="checkbox" id="voiceBoth"></label>
+
+  <h3>사람 인식</h3>
+  <canvas id="personCv" class="prev" width="320" height="240"></canvas>
+  <label>최소 크기(멀리 지나가는 사람 무시) <input type="range" id="minSize" min="0.05" max="0.9" step="0.01"></label>
+
+  <h3>수화기 드는 동작</h3>
+  <label>감지 방식 <select id="liftMode">
+    <option value="both">손을 귀에 + 수화기 영역</option>
+    <option value="gesture">손을 귀에 대는 동작만</option>
+    <option value="roi">수화기 영역만</option>
+  </select></label>
+  <label>귀-손 거리(클수록 쉽게 인식) <input type="range" id="earDist" min="0.3" max="1.5" step="0.05"></label>
+  <label>후크 스위치(가장 확실) <select id="hook">
+    <option value="off">사용 안 함</option>
+    <option value="down">누르고 있음 = 내려놓음 (보통)</option>
+    <option value="up">누르고 있음 = 들었음</option>
+  </select></label>
+  <div class="hint">전화기 후크 스위치를 USB 키보드 모듈(스페이스 키)이나 USB 게임패드 모듈 버튼에 연결하면 100% 인식돼요. 상태: <b id="hookStat">-</b></div>
+  <canvas id="roiCv" class="prev" width="320" height="240"></canvas>
+  <div class="meter"><i id="diffBar"></i><b id="thrMark"></b></div>
+  <label>영역 민감도(빨간선, 변한 면적 %) <input type="range" id="liftThr" min="2" max="60" step="1"></label>
+  <button id="btnBase">기준 저장 (수화기 내려놓은 상태)</button>
+
+  <h3>타이밍</h3>
+  <label>벨 울리는 최대(초) <input type="range" id="ringTimeout" min="10" max="90" step="1"></label>
+  <label>이상한 소리 길이(초) <input type="range" id="weirdSec" min="0.5" max="5" step="0.1"></label>
+  <label>엔딩 시작(final 영상 몇 초에서) <input type="range" id="endAt" min="2" max="13" step="0.1"></label>
+  <label>엔딩 길이(초) <input type="range" id="offSec" min="3" max="10" step="0.5"></label>
+
+  <h3>화면</h3>
+  <label>노이즈 강도 <input type="range" id="noiseAmt" min="0" max="2.5" step="0.05"></label>
+
+  <h3>볼륨</h3>
+  <label>배경음(공포 앰비언스) <input type="range" id="bgmVol" min="0" max="3" step="0.05"></label>
+  <label>벨 <input type="range" id="ringVol" min="0" max="6" step="0.1"></label>
+  <label>장산범 목소리(영상) <input type="range" id="voiceVol" min="0" max="8" step="0.1"></label>
+  <label>이상한 소리 <input type="range" id="weirdVol" min="0" max="1.5" step="0.05"></label>
+  <label>화면 지지직 <input type="range" id="ambVol" min="0" max="1.5" step="0.05"></label>
+
+  <h3>파일 (같은 폴더에 두면 자동 로드)</h3>
+  <label>영상들(여러 개 선택) <input type="file" id="fVids" accept="video/*" multiple></label>
+  <label>벨소리 ring <input type="file" id="fRing" accept="audio/*"></label>
+  <label>이상한 소리 weird <input type="file" id="fWeird" accept="audio/*"></label>
+  <div class="hint">a1.mp4 a2.mp4 a3.mp4 (다가오기, 순서대로) · loop.mp4 (벨 울리는 동안 반복) · final.mp4 (수화기 든 뒤, 소리 포함)<br>ring.aac(아트리스트 벨) · weird.mp3 — 없으면 내장 소리</div>
+
+  <h3>테스트</h3>
+  <button id="tPerson">사람 강제 (P)</button>
+  <button id="tLift">수화기 들기 (L)</button>
+  <button id="tRing">벨 테스트</button>
+  <button id="tFinal">마지막 (E)</button>
+  <button id="tReset">리셋 (R)</button>
+  <div class="hint">H 패널 · F 전체화면 · P 사람 강제 · L 수화기 들기/내리기 · E 마지막 바로 · R 리셋</div>
+</div>
+
+<script type="module">
+const $ = s => document.querySelector(s);
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+/* ================= settings ================= */
+const DEF = { personCam:'', phoneCam:'', screenSink:'', phoneSink:'', voiceBoth:false, ringOut:'speaker', ringTimeout:40, weirdSec:1.8, offSec:6, endAt:7.3, hook:'off',
+  liftMode:'both', earDist:1, liftThr:12, roi:{x:.4,y:.4,w:.2,h:.2}, ringVol:3, voiceVol:2, weirdVol:1.5, ambVol:.5, bgmVol:1,
+  minSize:.25, noiseAmt:1.4 };
+let S = structuredClone(DEF);
+try { Object.assign(S, JSON.parse(localStorage.getItem('jangsanGhost5') || '{}')); } catch (e) {}
+const save = () => { try { localStorage.setItem('jangsanGhost5', JSON.stringify(S)); } catch (e) {} };
+
+/* ================= canvases ================= */
+const cv = $('#stage'), g = cv.getContext('2d');
+const TW = 480, TH = 270;
+const T = document.createElement('canvas'); T.width = TW; T.height = TH;
+const tc = T.getContext('2d', { willReadFrequently:true });
+let W, H, vignette, scan;
+function resize() {
+  W = cv.width = innerWidth; H = cv.height = innerHeight;
+  vignette = document.createElement('canvas'); vignette.width = W; vignette.height = H;
+  const vc = vignette.getContext('2d'), rg = vc.createRadialGradient(W/2, H/2, H*.3, W/2, H/2, Math.hypot(W, H)*.62);
+  rg.addColorStop(0, 'rgba(0,0,0,0)'); rg.addColorStop(1, 'rgba(0,0,0,.85)'); vc.fillStyle = rg; vc.fillRect(0, 0, W, H);
+  scan = document.createElement('canvas'); scan.width = 4; scan.height = 3;
+  const sc = scan.getContext('2d'); sc.fillStyle = 'rgba(0,0,0,.28)'; sc.fillRect(0, 0, 4, 1);
+}
+addEventListener('resize', resize); resize();
+
+/* ================= Kling videos ================= */
+const VID = { a1:null, a2:null, a3:null, loop:null, final:null };
+let finalEcho = null;                          // copy of final audio for the screen speaker (optional)
+const REMOTE = {   // Kling links (expire ~2026-12-01 16:00) — used only when the local file is missing
+  a1: 'https://v15-kling.klingai.com/klingai-stream-sgp/kling/agent/bca6e3dcc94094d46b05a80dd218454e_c2pa_b05840a8140bf9332932377a.mp4?x-kcdn-pid=112372',
+  a2: 'https://v15-kling.klingai.com/klingai-stream-sgp/kling/agent/91daebfe80a509bd9af507ff55b3a267_c2pa_81b10740b2634ed4de844920.mp4?x-kcdn-pid=112372',
+  a3: 'https://v15-kling.klingai.com/klingai-stream-sgp/kling/agent/3c1add75ae8d60a490cc60552106efb0_c2pa_cdfe694da6a00b845546bb34.mp4?x-kcdn-pid=112372',
+  loop: 'https://v15-kling.klingai.com/klingai-stream-sgp/kling/agent/0b206d14c87b9098387cf470ec19f09d_c2pa_a2a02f9f24d15d722aff9149.mp4?x-kcdn-pid=112372',
+  final: 'https://v15-kling.klingai.com/klingai-stream-sgp/kling/agent/10a6f72a539593d1de33831295ccf37b_c2pa_869af1586fae652897e68c17.mp4?x-kcdn-pid=112372',
+  ring: 'https://cms-public-artifacts.artlist.io/content/sfx/aac/753718_753645_Telephone_Antique_Ring_Bell_Single_Ring.aac',
+  bgm: 'https://cms-public-artifacts.artlist.io/content/sfx/aac/74612_570564_570563_Dark_World_-_At_Altitude_-_Drone_-_Mood_-_Atmosphere_normal.aac',
+};
+const VSRC = {};
+function mkVid(src, key, tries = 0) {   // tries: 0 local file, 1 remote with CORS, 2 remote without CORS
+  const v = document.createElement('video'); v.playsInline = true; v.preload = 'auto'; v.muted = key !== 'final';
+  if (key === 'loop') v.loop = true;
+  if (tries === 1) v.crossOrigin = 'anonymous';
+  v.onloadeddata = () => { VID[key] = v; VSRC[key] = ['로컬', '링크', '링크(제한)'][tries]; if (tries === 2) gradeOK = false; if (key === 'final') setupFinalAudio(); };
+  v.onerror = () => { if (tries < 2 && REMOTE[key]) mkVid(REMOTE[key], key, tries + 1); };
+  v.src = src; v.load();
+}
+Object.keys(VID).forEach(k => mkVid(k + '.mp4', k));
+$('#fVids').onchange = e => {
+  for (const f of e.target.files) { const k = f.name.toLowerCase().replace(/\.[^.]+$/, ''); if (k in VID) { mkVid(URL.createObjectURL(f), k); gradeOK = true; } }
+};
+const approachClips = () => ['a1', 'a2', 'a3'].map(k => VID[k]).filter(Boolean);
+let finalG = null, finalRouted = null;
+async function setupFinalAudio() {
+  const v = VID.final; if (!v) return;
+  v.volume = 1;
+  if (phoneCtx && finalRouted !== v && VSRC.final !== '링크(제한)') {     // boostable route: video → gain → compressor → handset
+    try { const src = phoneCtx.createMediaElementSource(v); finalG = phoneCtx.createGain(); finalG.gain.value = S.voiceVol; src.connect(finalG).connect(phoneOut); finalRouted = v; } catch (e) { console.warn(e); }
+  }
+  if (finalRouted !== v && v.setSinkId) { try { await v.setSinkId(S.phoneSink || ''); } catch (e) { console.warn(e); } }
+  finalEcho = new Audio(v.src); finalEcho.preload = 'auto'; finalEcho.volume = 1;
+  if (finalEcho.setSinkId) { try { await finalEcho.setSinkId(S.screenSink || ''); } catch (e) {} }
+}
+
+/* procedural fallback (until Kling videos are in the folder) */
+const procBg = document.createElement('canvas'); procBg.width = TW; procBg.height = TH;
+(() => {
+  const c = procBg.getContext('2d'); c.fillStyle = '#070808'; c.fillRect(0, 0, TW, TH);
+  const gr = c.createLinearGradient(0, TH*.42, 0, TH); gr.addColorStop(0, '#1a1c1d'); gr.addColorStop(1, '#3a3c3c'); c.fillStyle = gr; c.fillRect(0, TH*.42, TW, TH*.58);
+  for (let i = 0; i < 9000; i++) { const y = TH*.42 + Math.pow(Math.random(), .8)*TH*.58, s = 1 + (y/TH)*2.2, v = 30 + Math.random()*70;
+    c.fillStyle = `rgb(${v},${v},${v})`; c.globalAlpha = .35 + Math.random()*.5; c.fillRect(Math.random()*TW, y, s, s*.6); }
+  c.globalAlpha = 1; c.fillStyle = 'rgba(150,150,150,.13)';
+  c.beginPath(); c.moveTo(TW*.36, TH); c.lineTo(TW*.64, TH); c.lineTo(TW*.507, TH*.47); c.lineTo(TW*.493, TH*.47); c.fill();
+  for (let i = 0; i < 34; i++) { const x = Math.random()*TW, far = Math.random(), w = lerp(10, 1.2, far), bot = lerp(TH*.75, TH*.44, far), v = far < .15 ? 70 : 8 + Math.random()*18;
+    if (Math.abs(x - TW/2) < TW*.06 && far < .7) continue; c.fillStyle = `rgb(${v},${v},${v})`; c.fillRect(x, 0, w, bot); }
+})();
+function hairStrands(c, top, wTop, wBot, len, t, n, col) {
+  c.strokeStyle = col; c.lineWidth = Math.max(.6, len*.006);
+  for (let i = 0; i < n; i++) { const u = i/(n - 1) - .5, sw = Math.sin(t*1.2 + i*.7)*len*.012;
+    c.beginPath(); c.moveTo(u*wTop, top); c.quadraticCurveTo(u*(wTop + wBot)*.5 + sw, top + len*.5, u*wBot + sw*2, top + len); c.stroke(); }
+}
+function procScene() { tc.fillStyle = '#000'; tc.fillRect(0, 0, TW, TH); }
+function procFinal() { tc.fillStyle = '#000'; tc.fillRect(0, 0, TW, TH); }
+function drawCover(c, im, w, h) {
+  const iw = im.videoWidth || im.width, ih = im.videoHeight || im.height; if (!iw) return;
+  const s = Math.max(w/iw, h/ih); c.drawImage(im, (w - iw*s)/2, (h - ih*s)/2, iw*s, ih*s);
+}
+
+/* ================= audio ================= */
+let screenCtx, phoneCtx, phoneOut, crackleG, ambG, droneG, screenOut;
+let ringBuf = null, weirdBuf = null;
+const mkNoise = (ctx, sec = 2) => { const b = ctx.createBuffer(1, ctx.sampleRate*sec, ctx.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random()*2-1; return b; };
+const loopSrc = (ctx, buf) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.start(); return s; };
+async function loadBuf(ctx, src) {
+  try { const ab = src instanceof Blob ? await src.arrayBuffer() : await (await fetch(src)).arrayBuffer(); return await ctx.decodeAudioData(ab); } catch (e) { return null; }
+}
+async function applySinks() {
+  for (const [ctx, id] of [[screenCtx, S.screenSink], [phoneCtx, S.phoneSink]])
+    if (ctx && ctx.setSinkId) { try { await ctx.setSinkId(id || ''); } catch (e) { console.warn('sink', e); } }
+  setupFinalAudio();
+}
+function limiter(ctx) {
+  const c = ctx.createDynamicsCompressor(); c.threshold.value = -14; c.knee.value = 6; c.ratio.value = 12; c.attack.value = .003; c.release.value = .2;
+  const mk = ctx.createGain(); mk.gain.value = 1.6; c.connect(mk).connect(ctx.destination); return c;
+}
+let bgmG = null, bgmSrc = null;
+function startBgm(buf) {
+  if (!buf || bgmSrc) return; bgmSrc = screenCtx.createBufferSource(); bgmSrc.buffer = buf; bgmSrc.loop = true;
+  bgmG = screenCtx.createGain(); bgmG.gain.value = 0; bgmSrc.connect(bgmG).connect(screenOut); bgmSrc.start();
+}
+async function setupAudio() {
+  screenCtx = new AudioContext(); phoneCtx = new AudioContext(); await applySinks();
+  screenOut = screenCtx.createGain(); screenOut.connect(limiter(screenCtx));
+  const bp = screenCtx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2500; bp.Q.value = .6;
+  ambG = screenCtx.createGain(); ambG.gain.value = 0; loopSrc(screenCtx, mkNoise(screenCtx)).connect(bp).connect(ambG).connect(screenOut);
+  droneG = screenCtx.createGain(); droneG.gain.value = 0; const lp = screenCtx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 170;
+  [49, 49.7, 73.4].forEach(f => { const o = screenCtx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.connect(lp); o.start(); });
+  lp.connect(droneG).connect(screenOut);
+  phoneOut = phoneCtx.createGain(); phoneOut.connect(limiter(phoneCtx)); setupFinalAudio();
+  RG.speaker = buildBell(screenCtx, screenOut); RG.aux = buildBell(phoneCtx, phoneOut);
+  crackleG = phoneCtx.createGain(); crackleG.gain.value = 0; const chp = phoneCtx.createBiquadFilter(); chp.type = 'highpass'; chp.frequency.value = 900;
+  loopSrc(phoneCtx, mkNoise(phoneCtx)).connect(chp).connect(crackleG).connect(phoneOut);
+  ringBuf = await loadBuf(screenCtx, 'ring.aac') || await loadBuf(screenCtx, 'ring.mp3') || await loadBuf(screenCtx, REMOTE.ring);
+  startBgm(await loadBuf(screenCtx, 'bgm.aac') || await loadBuf(screenCtx, 'bgm.mp3') || await loadBuf(screenCtx, REMOTE.bgm));
+  weirdBuf = await loadBuf(phoneCtx, 'weird.mp3') || await loadBuf(phoneCtx, 'weird.wav');
+}
+$('#fRing').onchange  = async e => { const f = e.target.files[0]; if (f && screenCtx) ringBuf  = await loadBuf(screenCtx, f); };
+$('#fWeird').onchange = async e => { const f = e.target.files[0]; if (f && phoneCtx) weirdBuf = await loadBuf(phoneCtx, f); };
+
+function buildBell(ctx, out) {   // electromechanical bell: partials gated at 20Hz
+  const gg = ctx.createGain(); gg.gain.value = 0; gg.connect(out);
+  const am = ctx.createGain(); am.gain.value = .5; am.connect(gg);
+  const lfo = ctx.createOscillator(); lfo.type = 'square'; lfo.frequency.value = 20; const lg = ctx.createGain(); lg.gain.value = .5; lfo.connect(lg).connect(am.gain); lfo.start();
+  [[1180,.5],[1530,.35],[2390,.15]].forEach(([f, a]) => { const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = f; const og = ctx.createGain(); og.gain.value = a; o.connect(og).connect(am); o.start(); });
+  return gg;
+}
+const RG = {};
+const ringCtx = () => S.ringOut === 'aux' ? phoneCtx : screenCtx;
+const ringDest = () => S.ringOut === 'aux' ? phoneOut : screenOut;
+/* ring: one ring → stop → 2s → ring again (repeats) */
+const RING_ON = 1.2, RING_GAP = 2.0;
+let ringing = false, ringT0 = 0, ringFileSrc = null, ringTimer = 0;
+function ringFileOnce() {
+  if (!ringing) return; const c = ringCtx(), s = c.createBufferSource(), gg = c.createGain(); s.buffer = ringBuf; gg.gain.value = S.ringVol;
+  s.connect(gg).connect(ringDest()); s.onended = () => { if (ringing) ringTimer = setTimeout(ringFileOnce, RING_GAP*1000); }; s.start(); ringFileSrc = s;
+}
+function ringStart() { if (ringing) return; ringing = true; ringT0 = performance.now()/1000; if (ringBuf) ringFileOnce(); }
+function ringStop() { ringing = false; clearTimeout(ringTimer); if (!RG.aux) return;
+  for (const [gg, c] of [[RG.speaker, screenCtx], [RG.aux, phoneCtx]]) { gg.gain.cancelScheduledValues(c.currentTime); gg.gain.setTargetAtTime(0, c.currentTime, .01); }
+  if (ringFileSrc) { try { ringFileSrc.stop(); } catch (e) {} ringFileSrc = null; } }
+function ringTick() { if (!ringing || ringBuf) return; const ph = (performance.now()/1000 - ringT0) % (RING_ON + RING_GAP);
+  for (const k of ['speaker', 'aux']) { const c = k === 'aux' ? phoneCtx : screenCtx; RG[k].gain.setTargetAtTime(k === S.ringOut && ph < RING_ON ? S.ringVol*.5 : 0, c.currentTime, .008); } }
+
+/* strange sound in the handset right after pick-up */
+function weirdSound() {
+  const c = phoneCtx, t = c.currentTime, d = S.weirdSec, out = c.createGain(); out.gain.value = S.weirdVol; out.connect(phoneOut);
+  if (weirdBuf) { const s = c.createBufferSource(); s.buffer = weirdBuf; s.connect(out); s.start(t); s.stop(t + Math.max(d, .1)); return; }
+  const click = c.createBufferSource(); click.buffer = mkNoise(c, .05); const cg = c.createGain(); cg.gain.setValueAtTime(.9, t); cg.gain.exponentialRampToValueAtTime(.001, t + .05); click.connect(cg).connect(out); click.start(t);
+  for (const [base, type] of [[1150, 'square'], [1710, 'sawtooth']]) {          // broken-line screech
+    const o = c.createOscillator(); o.type = type; for (let k = 0; k < 14; k++) o.frequency.setValueAtTime(base*(.5 + Math.random()*1.6), t + .08 + k*d/14);
+    const og = c.createGain(); og.gain.setValueAtTime(0, t); og.gain.linearRampToValueAtTime(.09, t + .12); og.gain.setValueAtTime(.09, t + d - .05); og.gain.linearRampToValueAtTime(0, t + d);
+    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1600; bp.Q.value = 1.2; o.connect(bp).connect(og).connect(out); o.start(t + .06); o.stop(t + d + .05);
+  }
+  const n = c.createBufferSource(); n.buffer = mkNoise(c, d + .2); const ng = c.createGain(); ng.gain.setValueAtTime(.35, t + .05); ng.gain.setValueAtTime(.35, t + d - .05); ng.gain.linearRampToValueAtTime(0, t + d);
+  const nf = c.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 900; nf.Q.value = .7; n.connect(nf).connect(ng).connect(out); n.start(t); n.stop(t + d + .1);
+  const o = c.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(70, t); o.frequency.exponentialRampToValueAtTime(30, t + d);   // low growl
+  const og = c.createGain(); og.gain.value = .5; o.connect(og).connect(out); o.start(t); o.stop(t + d);
+}
+let synthVoiceStop = null;
+function synthVoice(dur) {       // fallback voice when final.mp4 is missing: wail → slow laugh
+  const c = phoneCtx, t = c.currentTime, out = c.createGain(); out.gain.value = .9; out.connect(phoneOut); const nodes = [];
+  const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(230, t); o.frequency.linearRampToValueAtTime(95, t + dur);
+  const f1 = c.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 700; f1.Q.value = 5;
+  const lg = c.createGain(); lg.gain.value = 0; o.connect(f1).connect(lg).connect(out); o.start(t); o.stop(t + dur); nodes.push(o);
+  for (let k = 0; k < dur*3.2; k++) { const st = t + 1.5 + k*.3; if (st > t + dur) break; lg.gain.setValueAtTime(0, st); lg.gain.linearRampToValueAtTime(.8, st + .05); lg.gain.linearRampToValueAtTime(0, st + .22); }
+  synthVoiceStop = () => { try { nodes.forEach(n => n.stop()); } catch (e) {} };
+}
+function powerOffSound() {
+  const c = screenCtx, t = c.currentTime;
+  const o = c.createOscillator(); o.frequency.setValueAtTime(15600, t); const og = c.createGain(); og.gain.setValueAtTime(.05, t); og.gain.exponentialRampToValueAtTime(.0005, t + .9); o.connect(og).connect(screenOut); o.start(t); o.stop(t + 1);
+  const n = c.createBufferSource(); n.buffer = mkNoise(c, .1); const ng = c.createGain(); ng.gain.setValueAtTime(.5, t); ng.gain.exponentialRampToValueAtTime(.001, t + .08); n.connect(ng).connect(screenOut); n.start(t);
+}
+
+/* ================= cameras ================= */
+const vPerson = document.createElement('video'), vPhone = document.createElement('video');
+[vPerson, vPhone].forEach(v => { v.muted = true; v.playsInline = true; });
+let streams = {};
+async function openCam(id) {
+  const k = id || 'default'; if (streams[k]) return streams[k];
+  return streams[k] = await navigator.mediaDevices.getUserMedia({ audio:false, video: id ? { deviceId:{exact:id}, width:640, height:480 } : { width:640, height:480 } });
+}
+async function setupCams() {
+  Object.values(streams).forEach(s => s.getTracks().forEach(t => t.stop())); streams = {};
+  try { vPerson.srcObject = await openCam(S.personCam); await vPerson.play(); } catch (e) { console.warn('person cam', e); }
+  try { vPhone.srcObject = (S.phoneCam || '') === (S.personCam || '') ? vPerson.srcObject : await openCam(S.phoneCam); await vPhone.play(); } catch (e) { console.warn('phone cam', e); }
+  baseline = null; baseAt = performance.now() + 2500;
+}
+function fill(sel, list, cur, def) { const el = $(sel); el.innerHTML = ''; el.add(new Option(def, ''));
+  list.forEach((d, i) => { if (d.deviceId && d.deviceId !== 'default') el.add(new Option(d.label || `${d.kind} ${i+1}`, d.deviceId)); }); el.value = cur || ''; }
+async function listDevices() {
+  const ds = await navigator.mediaDevices.enumerateDevices(), cams = ds.filter(d => d.kind === 'videoinput'), outs = ds.filter(d => d.kind === 'audiooutput');
+  fill('#selPersonCam', cams, S.personCam, '기본 카메라'); fill('#selPhoneCam', cams, S.phoneCam, '기본 카메라');
+  fill('#selScreenSink', outs, S.screenSink, '기본 출력'); fill('#selPhoneSink', outs, S.phoneSink, '기본 출력');
+}
+
+/* ================= person + "handset to ear" gesture ================= */
+let pose = null, poseMsg = '로딩중', lastLm = [], personSize = 0, rawPresent = false;
+let earCnt = 0, earOff = 0, gestureLift = false;
+async function initPose() {
+  try {
+    const CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+    for (const [lib, wasm, model, label] of [['./mediapipe/vision_bundle.mjs', './mediapipe/wasm', './mediapipe/pose_landmarker_lite.task', 'MediaPipe(로컬)'],
+                                              ['./mediapipe/vision_bundle.mjs', './mediapipe/wasm', MODEL, 'MediaPipe(로컬+모델 온라인)'],
+                                              [CDN + '/vision_bundle.mjs', CDN + '/wasm', MODEL, 'MediaPipe(온라인)']]) {
+      for (const delegate of ['GPU', 'CPU']) {
+        try {
+          const vision = await import(lib), fs = await vision.FilesetResolver.forVisionTasks(wasm);
+          pose = await vision.PoseLandmarker.createFromOptions(fs, { runningMode:'VIDEO', numPoses:3, baseOptions:{ modelAssetPath:model, delegate } });
+          poseMsg = label + ' ' + delegate; return;
+        } catch (e) { console.warn(label, delegate, e); }
+      }
+    }
+    throw new Error('pose unavailable');
+  } catch (e) { pose = null; poseMsg = '⚠ MediaPipe 로드 실패 — 손 동작 인식 불가 (download.bat 실행 확인)'; }
+}
+const mCv = document.createElement('canvas'); mCv.width = 80; mCv.height = 60; const mCtx = mCv.getContext('2d', { willReadFrequently:true });
+let mPrev = null;
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+function handAtEar(lm) {   // a hand raised to the side of the head (holding a handset)
+  const sw = Math.max(dist(lm[11], lm[12]), .04), shY = Math.min(lm[11].y, lm[12].y), nose = lm[0];
+  for (const [wr, idx, pk] of [[15, 19, 17], [16, 20, 18]]) {
+    const hand = [lm[wr], lm[idx], lm[pk]].filter(q => (q.visibility ?? 1) > .2); if (!hand.length) continue;
+    for (const h of hand) {
+      const dEar = Math.min(dist(h, lm[7]), dist(h, lm[8]));
+      const nearHead = Math.abs(h.x - nose.x) < sw * S.earDist && h.y < shY + sw*.2 && h.y > nose.y - sw*1.2;
+      if (dEar < sw * S.earDist * .8 || nearHead) return true;
+    }
+  }
+  return false;
+}
+function detectPerson(now) {
+  if (vPerson.readyState < 2) return;
+  if (pose) {
+    const r = pose.detectForVideo(vPerson, now); lastLm = r.landmarks || []; let best = 0, ear = false;
+    for (const lm of lastLm) { let a = 1, b = 0; for (const q of lm) { const y = clamp(q.y); a = Math.min(a, y); b = Math.max(b, y); } best = Math.max(best, b - a); if (handAtEar(lm)) ear = true; }
+    personSize = best; rawPresent = best >= S.minSize;
+    if (ear) { earCnt++; earOff = 0; if (earCnt >= 3) gestureLift = true; } else { earOff++; earCnt = 0; if (earOff > 15) gestureLift = false; }
+  } else {
+    mCtx.drawImage(vPerson, 0, 0, 80, 60); const d = mCtx.getImageData(0, 0, 80, 60).data; let sum = 0;
+    if (mPrev) for (let i = 0; i < d.length; i += 4) sum += Math.abs(d[i] - mPrev[i]);
+    mPrev = Uint8ClampedArray.from(d); personSize = sum / 4800 / 30; rawPresent = personSize > S.minSize * .5;
+  }
+}
+const pCv = document.createElement('canvas'); pCv.width = 160; pCv.height = 120; const pCtx = pCv.getContext('2d', { willReadFrequently:true });
+let baseline = null, baseAt = 0, diff = 0, liftCnt = 0, downCnt = 0, roiLift = false, keyLift = false;
+function roiGray() {
+  if (vPhone.readyState < 2) return null; pCtx.drawImage(vPhone, 0, 0, 160, 120);
+  const x = Math.round(S.roi.x*160), y = Math.round(S.roi.y*120), w = Math.max(2, Math.round(S.roi.w*160)), h = Math.max(2, Math.round(S.roi.h*120));
+  const d = pCtx.getImageData(x, y, w, h).data, out = new Float32Array(w*h);
+  for (let i = 0, j = 0; i < d.length; i += 4, j++) out[j] = d[i]*.3 + d[i+1]*.59 + d[i+2]*.11; return out;
+}
+function captureBaseline() { baseline = roiGray(); liftCnt = downCnt = 0; roiLift = false; }
+function detectLift(now) {
+  if (!baseline && baseAt && now > baseAt) { captureBaseline(); baseAt = 0; }
+  const cur = roiGray(); if (!cur || !baseline || cur.length !== baseline.length) { diff = 0; return; }
+  let c = 0; for (let i = 0; i < cur.length; i++) if (Math.abs(cur[i] - baseline[i]) > 22) c++; diff = c / cur.length * 100;
+  if (diff > S.liftThr) { liftCnt++; downCnt = 0; if (liftCnt > 3) roiLift = true; }
+  else if (diff < S.liftThr * .6) { downCnt++; liftCnt = 0; if (downCnt > 12) roiLift = false; }
+  if (state === 'idle' && !present && !roiLift) for (let i = 0; i < cur.length; i++) baseline[i] = baseline[i]*.995 + cur[i]*.005;
+}
+let hookKey = false, hookPad = false, hookSeen = false;
+addEventListener('keydown', e => { if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) { hookKey = true; hookSeen = true; } } });
+addEventListener('keyup', e => { if (e.code === 'Space') hookKey = false; });
+function pollPad() { let p = false; for (const gp of (navigator.getGamepads ? navigator.getGamepads() : [])) if (gp) for (const b of gp.buttons) if (b.pressed) p = true; if (p) hookSeen = true; hookPad = p; }
+const hookPressed = () => hookKey || hookPad;
+const hookLift = () => S.hook === 'off' || !hookSeen ? false : (S.hook === 'down' ? !hookPressed() : hookPressed());
+const lifted = () => keyLift || hookLift() || (S.liftMode !== 'roi' && gestureLift) || (S.liftMode !== 'gesture' && roiLift);
+
+/* ================= state machine =================
+   idle → approach(a1~a3) → ring(loop.mp4 + bell) → weird(handset noise) → final(final.mp4 with voice)
+        → off(signal drops while the original audio tail plays) → dark → cool → idle
+   (person leaves for long / nobody answers → retreat)                                              */
+let state = 'idle', st0 = 0, present = false, presT = 0, absT = 0, forcePerson = false, echoUntil = 0;
+let ai = 0, p = 0, dispP = 0, procFinalT0 = 0, frozen = null;
+const setState = s => { state = s; st0 = performance.now(); };
+const since = () => (performance.now() - st0) / 1000;
+const PROC_APPROACH = 22, PROC_FINAL = 9;
+function rewindAll() { Object.values(VID).forEach(v => { if (v) { v.pause(); try { v.currentTime = 0; } catch (e) {} } }); if (finalEcho) { finalEcho.pause(); finalEcho.currentTime = 0; } ai = 0; }
+function stopFinal() { if (VID.final) VID.final.pause(); if (finalEcho) finalEcho.pause(); if (synthVoiceStop) { synthVoiceStop(); synthVoiceStop = null; } crackleG && crackleG.gain.setTargetAtTime(0, phoneCtx.currentTime, .05); }
+function finalDur() { return VID.final ? VID.final.duration || PROC_FINAL : PROC_FINAL; }
+function finalTime() { return VID.final ? VID.final.currentTime : since(); }
+function goWeird() { ringStop(); if (VID.loop) VID.loop.pause(); setState('weird'); weirdSound(); }
+function goFinal() { resetEnding();
+  setState('final'); crackleG.gain.setTargetAtTime(.03, phoneCtx.currentTime, .05);
+  if (VID.final) { if (finalG) finalG.gain.value = S.voiceVol; VID.final.currentTime = 0; VID.final.play().catch(console.warn);
+    if (S.voiceBoth && finalEcho) { finalEcho.volume = 1; finalEcho.currentTime = 0; finalEcho.play().catch(() => {}); } }
+  else synthVoice(PROC_FINAL);
+}
+function update(dt, now) {
+  const raw = rawPresent || forcePerson;
+  if (raw) { presT += dt; absT = 0; if (presT > .4) present = true; } else { absT += dt; presT = 0; if (absT > 2.5) present = false; }
+  const clips = approachClips();
+  switch (state) {
+    case 'idle': if (present) { rewindAll(); p = 0; setState('approach'); } break;
+    case 'approach':
+      if (clips.length) {
+        const v = clips[Math.min(ai, clips.length - 1)];
+        if (present) { if (v.paused && !v.ended) v.play().catch(() => {}); } else v.pause();       // freezes when you look away
+        if (v.ended || (v.duration && v.currentTime >= v.duration - .05)) { if (ai < clips.length - 1) { ai++; clips[ai].currentTime = 0; if (present) clips[ai].play().catch(() => {}); } else { toRing(); break; } }
+        if (present && !v.paused && Math.random() < .008 && v.duration) v.currentTime = Math.min(v.duration - .1, v.currentTime + .12 + Math.random()*.25);  // dropped tape frames
+        p = (ai + (v.duration ? v.currentTime / v.duration : 0)) / clips.length;
+      } else { if (present) p += dt / PROC_APPROACH; if (p >= 1) { p = 1; toRing(); } }
+      if (!present && absT > 6) setState('retreat'); break;
+    case 'ring':
+      if (lifted() && since() > .4) goWeird();
+      else if (since() > S.ringTimeout) { ringStop(); setState('retreat'); } break;
+    case 'weird': if (since() >= S.weirdSec) goFinal(); break;
+    case 'final': if (finalTime() >= S.endAt || (VID.final && VID.final.ended)) { setState('off'); } break;
+    case 'off': updateEnding(now); break;
+    case 'dark': if (since() > 4) { rewindAll(); resetEnding(); setState('cool'); } break;
+    case 'retreat': if (since() > 2.2) { ringStop(); stopFinal(); rewindAll(); setState('cool'); } break;
+    case 'cool': if ((!present && since() > 1.5) || since() > 20) setState('idle'); break;
+  }
+  if (Math.random() < .12 || Math.abs(p - dispP) > .08) dispP = p;
+  if (['approach', 'ring'].includes(state) && now > echoUntil && Math.random() < .004 + p*.008) echoUntil = now + 90 + Math.random()*200;
+}
+function toRing() { if (!roiLift) captureBaseline(); setState('ring'); ringStart(); if (VID.loop) { VID.loop.currentTime = 0; VID.loop.play().catch(() => {}); } }
+window.__st = () => [state, since().toFixed(2)];
+function reset() { ringStop(); stopFinal(); rewindAll(); p = dispP = 0; keyLift = false; setState('idle'); }
+
+/* ================= render frame into the tape canvas ================= */
+function currentSource() {
+  const clips = approachClips();
+  if (['final', 'off'].includes(state)) return VID.final;
+  if (['ring', 'weird'].includes(state)) return VID.loop || clips[clips.length - 1] || null;
+  if (['approach', 'retreat'].includes(state)) return clips.length ? clips[Math.min(ai, clips.length - 1)] : null;
+  return clips[0] || null;    // idle: first frame of a1 (empty path)
+}
+function renderTape(t, now) {
+  const echo = now < echoUntil, src = currentSource();
+  tc.fillStyle = '#000'; tc.fillRect(0, 0, TW, TH);
+  if (['final', 'off'].includes(state) && !VID.final) { procFinal(t); return echo; }
+  if (src && src.readyState >= 2) {
+    drawCover(tc, src, TW, TH);
+    if (echo) { tc.globalCompositeOperation = 'screen'; tc.globalAlpha = .45; for (const dx of [-.12, .12]) { tc.save(); tc.translate(dx*TW, 0); drawCover(tc, src, TW, TH); tc.restore(); } tc.globalAlpha = 1; tc.globalCompositeOperation = 'source-over'; }
+  } else procScene(['ring', 'weird'].includes(state) ? 1 : dispP, t);
+  return echo;
+}
+
+/* ================= tape grading ================= */
+const LUT = new Float32Array(256), GR = new Float32Array(65536); for (let i = 0; i < GR.length; i++) GR[i] = Math.random() - .5;
+let gradeOK = true;
+function grade(exposure, grain, fade, neg = false) {
+  for (let i = 0; i < 256; i++) { let v = clamp((i/255 - .07) / .68); v = Math.pow(v, 1.2); LUT[i] = clamp(v + exposure*(1 - v*.4)); }
+  let id; try { id = tc.getImageData(0, 0, TW, TH); } catch (e) { gradeOK = false; return; }
+  const d = id.data, o = (Math.random()*60000) | 0;
+  for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+    let v = LUT[(d[i]*77 + d[i+1]*150 + d[i+2]*29) >> 8] + GR[(o + j*7) & 65535]*grain;
+    if (neg) v = v > .42 ? .05 : .82;
+    v = clamp(v*fade)*255; d[i] = v*.84; d[i+1] = v*.92; d[i+2] = v;
+  }
+  tc.putImageData(id, 0, 0);
+}
+const cssGrade = (exposure, fade) => `grayscale(1) sepia(.25) hue-rotate(175deg) contrast(1.55) brightness(${(.85 + exposure*1.6)*fade})`;
+
+/* ================= composite ================= */
+const CH = { cv: document.createElement('canvas') }; CH.cv.width = TW; CH.cv.height = TH; CH.ctx = CH.cv.getContext('2d');
+const noiseCv = document.createElement('canvas'); noiseCv.width = 240; noiseCv.height = 135;
+const nctx = noiseCv.getContext('2d'), nImg = nctx.createImageData(240, 135), nBuf = new Uint32Array(nImg.data.buffer);
+function noiseLevel(t) {
+  let n = .18 + .35*dispP;
+  if (state === 'ring') n = .45 + .2*Math.max(0, Math.sin(t*9));
+  if (state === 'weird') n = .85 + .15*Math.random();
+  if (state === 'final') n = .4 + .3*Math.random();
+  if (state === 'off') n = .5;
+  if (state === 'retreat') n = .7;
+  return clamp(n * S.noiseAmt / 1.4);
+}
+function composite(n, exposure, fade, sy = 1, fx = {}) {
+  const jy = Math.random() < n*.3 ? (Math.random() - .5)*H*.015 : 0;
+  const s = Math.max(W/TW, H/TH), dw = TW*s, dh = TH*s*sy, dx = (W - dw)/2, dy = (H - dh)/2 + jy*sy;
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.imageSmoothingEnabled = true;
+  const cg = gradeOK ? '' : cssGrade(exposure, fade) + ' ';
+  const roll = fx.roll || 0, seam = H*.05;
+  const put = (img, ox = 0) => { if (!roll) { g.drawImage(img, dx + ox, dy, dw, dh); return; }
+    const ry = dy + roll*(dh + seam); g.drawImage(img, dx + ox, ry, dw, dh); g.drawImage(img, dx + ox, ry - dh - seam, dw, dh); };
+  g.filter = cg + 'blur(1.2px)'; put(T);
+  if (fx.chroma) { const c = fx.chroma * (W/TW) * .5;
+    for (const [col, ox] of [['#ff2a2a', c], ['#2ad4ff', -c]]) { CH.ctx.globalCompositeOperation = 'copy'; CH.ctx.drawImage(T, 0, 0); CH.ctx.globalCompositeOperation = 'multiply'; CH.ctx.fillStyle = col; CH.ctx.fillRect(0, 0, TW, TH);
+      CH.ctx.globalCompositeOperation = 'destination-in'; CH.ctx.drawImage(T, 0, 0); g.globalCompositeOperation = 'screen'; g.globalAlpha = .55; put(CH.cv, ox); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; } }
+  g.filter = cg + 'blur(9px) brightness(1.3)'; g.globalCompositeOperation = 'screen'; g.globalAlpha = .35; put(T);
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none';
+  const k = S.noiseAmt;
+  const strips = Math.floor(n * 10 * Math.random());
+  for (let i = 0; i < strips; i++) { const yy = Math.random()*H, hh = 2 + Math.random()*H*.035, sx = (Math.random() - .5)*n*W*.08; g.drawImage(cv, 0, yy, W, hh, sx, yy, W, hh); }
+  const nd = Math.random() < .3 + n*.6 ? Math.floor(Math.random()*(3 + n*22*k)) : 0;
+  for (let i = 0; i < nd; i++) { const y = H*(.3 + Math.pow(Math.random(), .7)*.7), x = Math.random()*W, l = W*(.01 + Math.random()*.08);
+    g.fillStyle = `rgba(235,240,245,${.4 + Math.random()*.5})`; g.fillRect(x, y, l, 1 + Math.random()*2.5); }
+  const hb = H*.03; g.drawImage(cv, 0, H - hb, W, hb, W*(.01 + Math.random()*.03), H - hb, W, hb);
+  for (let i = 0; i < nBuf.length; i++) { const v = (Math.random()*255) | 0; nBuf[i] = 0xff000000 | (v << 16) | (v << 8) | v; }
+  nctx.putImageData(nImg, 0, 0); g.globalCompositeOperation = 'overlay'; g.globalAlpha = clamp(.15 + n*.4*k/1.4); g.drawImage(noiseCv, 0, 0, W, H);
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+  const by = ((performance.now()/1000*.12) % 1.3 - .15)*H, bar = g.createLinearGradient(0, by - H*.07, 0, by + H*.07);
+  bar.addColorStop(0, 'rgba(255,255,255,0)'); bar.addColorStop(.5, `rgba(255,255,255,${.03 + n*.06})`); bar.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = bar; g.fillRect(0, by - H*.07, W, H*.14);
+  g.fillStyle = g.createPattern(scan, 'repeat'); g.fillRect(0, 0, W, H);
+  g.drawImage(vignette, 0, 0);
+  if (roll) { const ry = dy + roll*(dh + seam) - seam; g.fillStyle = '#000'; g.fillRect(0, ry, W, seam); }
+  if (n > .6 && Math.random() < .04 && !fx.noBlack) { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
+}
+
+/* Broadcast signal loss. The bundled final holds its last action frame from 10s. */
+const SIGNAL_LOSS_MS = 200;
+const LUNGE_END = 10;
+const BUNDLED_FINAL = new URL('./final.mp4', document.baseURI).href;
+let signalLossAt = null, offSnd = false;
+function resetEnding() { signalLossAt = null; offSnd = false; }
+function updateEnding(now) {
+  const elapsed = since();
+  if (!offSnd && elapsed >= S.offSec * .66) {
+    offSnd = true;
+    powerOffSound();
+  }
+  const v = VID.final;
+  const cue = v?.src === BUNDLED_FINAL ? Math.max(LUNGE_END, S.endAt) : S.endAt;
+  if (signalLossAt === null && (!v || v.ended || v.currentTime >= cue || elapsed >= S.offSec + finalDur())) {
+    signalLossAt = now;
+  }
+  if (elapsed >= S.offSec && signalLossAt !== null && now - signalLossAt >= SIGNAL_LOSS_MS) {
+    stopFinal();
+    setState('dark');
+  }
+}
+function renderBlack() {
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+}
+function renderSignalLoss(elapsed, n, t, now) {
+  const drift = elapsed < 65 ? .025 : elapsed < 135 ? .075 : .14;
+  renderTape(t, now);
+  if (gradeOK) grade(0, .28, 1);
+  composite(Math.max(n, .68), 0, 1, 1, { chroma: 2.4, roll: drift, noBlack: true });
+  for (let i = 0; i < 4; i++) {
+    const y = H * (.2 + .65 * Math.random()), height = H * (.015 + .045 * Math.random());
+    const shift = W * (Math.random() - .5) * .24;
+    g.fillStyle = 'rgba(7,10,13,.6)';
+    g.fillRect(0, y, W, height);
+    g.drawImage(cv, 0, y + H*.012, W, height, shift, y, W, height);
+  }
+}
+
+/* ================= panel ================= */
+const panel = $('#panel'), pc2 = $('#personCv').getContext('2d'), roiCv = $('#roiCv'), rc2 = roiCv.getContext('2d');
+function bind(id) { const el = $('#' + id); if (el.type === 'checkbox') { el.checked = S[id]; el.onchange = () => { S[id] = el.checked; save(); }; }
+  else { el.value = S[id]; el.oninput = el.onchange = () => { S[id] = el.tagName === 'SELECT' ? el.value : +el.value; save(); if (id === 'voiceVol' && finalG) finalG.gain.value = S.voiceVol; if (id === 'bgmVol' && bgmG) bgmG.gain.value = S.bgmVol; }; } }
+['minSize', 'liftThr', 'earDist', 'ringTimeout', 'weirdSec', 'offSec', 'endAt', 'noiseAmt', 'ringVol', 'voiceVol', 'weirdVol', 'ambVol', 'bgmVol', 'voiceBoth', 'liftMode', 'ringOut', 'hook'].forEach(bind);
+$('#selPersonCam').onchange = e => { S.personCam = e.target.value; save(); setupCams(); };
+$('#selPhoneCam').onchange = e => { S.phoneCam = e.target.value; save(); setupCams(); };
+$('#selScreenSink').onchange = e => { S.screenSink = e.target.value; save(); applySinks(); };
+$('#selPhoneSink').onchange = e => { S.phoneSink = e.target.value; save(); applySinks(); };
+$('#btnBase').onclick = captureBaseline;
+$('#tPerson').onclick = () => forcePerson = !forcePerson;
+$('#tLift').onclick = () => keyLift = !keyLift;
+$('#tFinal').onclick = () => { p = dispP = 1; goWeird(); };
+$('#tReset').onclick = reset;
+$('#tRing').onclick = () => { if (ringing) ringStop(); else { ringStart(); setTimeout(() => { if (state !== 'ring') ringStop(); }, 6500); } };
+let drag = null;
+roiCv.onpointerdown = e => { const r = roiCv.getBoundingClientRect(); drag = { x:(e.clientX - r.left)/r.width, y:(e.clientY - r.top)/r.height }; roiCv.setPointerCapture(e.pointerId); };
+roiCv.onpointermove = e => { if (!drag) return; const r = roiCv.getBoundingClientRect(), x = clamp((e.clientX - r.left)/r.width), y = clamp((e.clientY - r.top)/r.height);
+  S.roi = { x:Math.min(drag.x, x), y:Math.min(drag.y, y), w:Math.max(.02, Math.abs(x - drag.x)), h:Math.max(.02, Math.abs(y - drag.y)) }; };
+roiCv.onpointerup = () => { if (drag) { drag = null; save(); captureBaseline(); } };
+function drawPanel() {
+  if (!panel.classList.contains('on')) return;
+  if (vPerson.readyState >= 2) { pc2.drawImage(vPerson, 0, 0, 320, 240);
+    for (const lm of lastLm) lm.forEach((q, i) => { pc2.fillStyle = [7, 8].includes(i) ? '#ff0' : [15, 16, 19, 20].includes(i) ? (gestureLift ? '#f55' : '#0ff') : '#4f9'; pc2.fillRect(q.x*320 - 2, q.y*240 - 2, 4, 4); }); }
+  if (vPhone.readyState >= 2) { rc2.drawImage(vPhone, 0, 0, 320, 240); rc2.strokeStyle = roiLift ? '#f55' : '#4f9'; rc2.lineWidth = 2; rc2.strokeRect(S.roi.x*320, S.roi.y*240, S.roi.w*320, S.roi.h*240); }
+  $('#diffBar').style.width = clamp(diff/60)*100 + '%'; $('#thrMark').style.left = clamp(S.liftThr/60)*100 + '%';
+  const vids = Object.keys(VID).map(k => VID[k] ? k : '-').join(' ');
+  $('#stat').textContent =
+`상태      ${state}   진행 ${(p*100).toFixed(0)}%  (클립 ${ai + 1})
+사람      ${present ? '있음' : '없음'}${forcePerson ? ' (강제)' : ''}   크기 ${personSize.toFixed(2)}  [${poseMsg}]
+수화기    ${lifted() ? '들림' : '내려놓음'}  손-귀 ${gestureLift ? 'O' : '-'}  영역 ${roiLift ? 'O' : '-'}${keyLift ? '  키 O' : ''}  영역변화 ${diff.toFixed(0)}%  후크 ${hookLift() ? 'O' : '-'}
+영상      ${Object.keys(VID).map(k => VID[k] ? k + '(' + VSRC[k] + ')' : k + ' 없음').join(' ')}
+소리      배경음 ${bgmSrc ? 'O' : '없음'} · 벨 ${ringBuf ? '파일' : '내장'} · 이상한소리 ${weirdBuf ? '파일' : '내장'} · 목소리 ${VID.final ? 'final.mp4' : '내장'}
+색보정    ${gradeOK ? '픽셀(정상)' : 'CSS 대체 — start.bat으로 열면 더 비슷해짐'}`;
+}
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'h') { panel.classList.toggle('on'); document.body.classList.toggle('hidecur', !panel.classList.contains('on')); }
+  else if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  else if (k === 'p') forcePerson = !forcePerson;
+  else if (k === 'l') keyLift = !keyLift;
+  else if (k === 'e') { p = dispP = 1; goWeird(); }
+  else if (k === 'r') reset();
+});
+
+/* ================= main loop ================= */
+let last = performance.now(), lastDet = 0;
+function frame(now) {
+  const dt = Math.min(.1, (now - last)/1000); last = now; const t = now/1000;
+  pollPad(); const hs = $('#hookStat'); if (hs) hs.textContent = S.hook === 'off' ? '사용 안 함' : !hookSeen ? '신호 없음 (스위치 연결 확인)' : (hookPressed() ? '눌림' : '떨어짐') + ' → ' + (hookLift() ? '들었음' : '내려놓음');
+  if (now - lastDet > 80) { lastDet = now; try { detectPerson(now); detectLift(now); } catch (e) { console.warn(e); } }
+  update(dt, now); ringTick();
+  const n = noiseLevel(t);
+  if (state === 'dark') renderBlack();
+  else if (state === 'off' && signalLossAt !== null) {
+    const elapsed = now - signalLossAt;
+    if (elapsed < SIGNAL_LOSS_MS) renderSignalLoss(elapsed, n, t, now);
+    else renderBlack();
+  }
+  else {
+    const echo = renderTape(t, now);
+    const exposure = (echo ? .42 : 0) + (state === 'weird' && Math.random() < .3 ? .5 : 0) + (state === 'final' && since() < .15 ? .6 : 0);
+    const fade = state === 'retreat' ? 1 - clamp(since()/2) : 1;
+    if (gradeOK) grade(exposure, (.16 + n*.34) * Math.max(.3, S.noiseAmt/1.4), fade);
+    composite(n, exposure, fade);
+  }
+  if (ambG) { const ct = screenCtx.currentTime, on = !['off', 'dark'].includes(state);
+    ambG.gain.setTargetAtTime(on ? S.ambVol*n*.35 : 0, ct, on ? .08 : .6); droneG.gain.setTargetAtTime(on ? S.ambVol*(.02 + dispP*.12) : 0, ct, .4); }
+  if (bgmG) { const ct = screenCtx.currentTime, lv = { off: .35, dark: 0, cool: .4, final: .6, weird: .7 }[state] ?? 1;
+    bgmG.gain.setTargetAtTime(S.bgmVol * lv, ct, state === 'dark' ? .8 : 1.2); }
+  if (crackleG && state === 'final' && Math.random() < .04) { crackleG.gain.setValueAtTime(.2, phoneCtx.currentTime); crackleG.gain.setTargetAtTime(.03, phoneCtx.currentTime + .02, .03); }
+  drawPanel();
+  requestAnimationFrame(frame);
+}
+
+let started = false;
+async function start() {
+  if (started) return; started = true; $('#start').style.display = 'none';
+  await setupAudio(); await setupCams(); await listDevices(); await applySinks(); initPose();
+  requestAnimationFrame(frame);
+}
+$('#start').onclick = start;
+try { const c = new AudioContext(); if (c.state === 'running') start(); c.close(); } catch (e) {}
+</script>
+</body>
+</html>
