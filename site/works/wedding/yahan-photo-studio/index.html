@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>야한(夜限) 사진관</title>
+<!--
+  야한(夜限) 사진관 (Ghost Wedding Photo)
+  neumediaworks × 동명갤러리 귀신실
+
+  [흐름] 의자에 앉음 → 3~5초 후 혼례 음악 → 양옆에서 신랑·신부 등장(얼굴 안 보임) → 앉은 사람 곁으로 걸어옴
+         → "사진 촬영을 시작합니다. 셋, 둘, 하나" → '하나'에서 귀신으로 변신 → 찰칵 → 사진 20초 표시 → 자리 비우면 다음 관람객
+
+  [에셋 교체] index.html 옆에 assets 폴더를 만들고 아래 파일을 넣으면 자동으로 교체됩니다 (없으면 내장 그림·합성음 사용)
+    assets/mongdal_reveal.webm   몽달귀신(신랑) 영상 — 투명 배경 (포함됨)
+    assets/songaksi_reveal.webm  손각시(신부) 영상 — 투명 배경 (포함됨)
+    (영상이 없을 때만 아래 PNG/내장 그림 사용)
+    assets/bg_before.jpg(.png)   배경 — 평범한 조선 혼례청 (사진 찍기 전)
+    assets/bg_after.jpg(.png)    배경 — 같은 구도의 흉가 (촬영 순간 바뀜)
+    assets/groom.png        신랑 (투명 배경 PNG, 전신, 발끝까지)
+    assets/bride.png        신부
+    assets/groom_ghost.png  귀신 신랑
+    assets/bride_ghost.png  귀신 신부
+    assets/wedding.mp3      혼례 음악 (반복 재생)
+    assets/scare.mp3        귀신 변신 효과음
+    assets/shutter.mp3      셔터음
+    assets/v_start.mp3 / v3.mp3 / v2.mp3 / v1.mp3   안내 음성(사진 촬영을 시작합니다 / 셋 / 둘 / 하나) — 없으면 크롬 TTS
+
+  [단축키]  S 설정창   F 전체화면   D 디버그   T 테스트 실행(사람 없이)   R 리셋
+-->
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Noto Serif KR","Nanum Myeongjo","Batang",serif;}
+  canvas{display:block;cursor:none;}
+  body.panel-open canvas{cursor:crosshair;}
+  #start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:#0a0605;color:#e9dcc3;cursor:pointer;z-index:10;text-align:center;}
+  #start h1{font-size:44px;margin:0 0 12px;letter-spacing:.1em;color:#d9b06b;}
+  #start p{opacity:.75;margin:6px;}
+  #msg{margin-top:24px;color:#f08a7a;min-height:1.4em;}
+  #panel{position:fixed;top:16px;right:16px;width:300px;background:rgba(15,12,10,.94);color:#eee;
+    border:1px solid #5a4630;border-radius:10px;padding:14px 16px;font:13px/1.5 system-ui,sans-serif;z-index:5;display:none;}
+  #panel h3{margin:0 0 10px;font-size:15px;color:#d9b06b;}
+  #panel label{display:flex;justify-content:space-between;align-items:center;margin:7px 0;gap:8px;}
+  #panel input[type=number]{width:64px;background:#222;color:#fff;border:1px solid #444;border-radius:4px;padding:2px 4px;}
+  #panel select{width:170px;background:#222;color:#fff;border:1px solid #444;}
+  #panel button{width:100%;margin-top:8px;padding:7px;background:#5a2a20;color:#fff;border:0;border-radius:6px;cursor:pointer;}
+  #panel button.sub{background:#333;}
+  #panel small{display:block;opacity:.6;margin-top:8px;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<video id="v" playsinline muted style="display:none"></video>
+
+<div id="start">
+  <h1>야한(夜限) 사진관</h1>
+  <p>화면을 클릭하면 카메라와 소리가 시작됩니다</p>
+  <p style="font-size:13px">S 설정 · F 전체화면 · T 테스트 · D 디버그</p>
+  <div id="msg"></div>
+</div>
+
+<div id="panel">
+  <h3>설정</h3>
+  <label>카메라 <select id="cam"></select></label>
+  <label>좌우 반전(거울) <input type="checkbox" id="mirror"></label>
+  <label>앉은 후 대기 최소(초) <input type="number" id="dmin" step="0.5" min="0"></label>
+  <label>앉은 후 대기 최대(초) <input type="number" id="dmax" step="0.5" min="0"></label>
+  <label>음악 후 촬영 시작(초) <input type="number" id="lead" step="1" min="4" max="30"></label>
+  <label>사진 표시 시간(초) <input type="number" id="show" step="1" min="3"></label>
+  <label>옛날 사진 톤(세피아) <input type="checkbox" id="sepia"></label>
+  <label>사진 자동 저장(다운로드) <input type="checkbox" id="autosave"></label>
+  <label>디버그 표시 <input type="checkbox" id="debug"></label>
+  <label>배경 합성(혼례청→흉가) <input type="checkbox" id="bgComp"></label>
+  <label>실제 의자 보이기 <input type="checkbox" id="keepChair"></label>
+  <button id="zoneBtn">의자 감지 구역 다시 그리기 (드래그)</button>
+  <button id="chairBtn" class="sub">실제 의자 보일 영역 그리기 (드래그)</button>
+  <button id="testBtn" class="sub">테스트 실행 (T)</button>
+  <small>의자에 앉은 사람의 어깨 중심이 '의자 구역' 안에 들어오면 감지합니다. 자동 저장은 웹 주소로 열었을 때 작동합니다.</small>
+</div>
+
+<script type="module">
+import { FilesetResolver, PoseLandmarker } from "./mediapipe/vision_bundle.mjs";
+
+/* ---------------- 설정 ---------------- */
+const DEF = { mirror:true, dmin:3, dmax:5, lead:8, show:20, sepia:true, autosave:false, debug:false, bgComp:true, keepChair:true, chair:{x:.35,y:.45,w:.3,h:.55},
+              zone:{x:.3,y:.12,w:.4,h:.8}, cam:"" };
+const settingsKey = "yahanPhotoStudioCfg";
+let CFG = (() => { try { return Object.assign({}, DEF, JSON.parse(localStorage.getItem(settingsKey)||"{}")); } catch(e){ return {...DEF}; } })();
+const saveCfg = () => { try { localStorage.setItem(settingsKey, JSON.stringify(CFG)); } catch(e){} };
+
+/* 시퀀스 타이밍(초) — 음악 시작 기준. lead = 음악이 흐른 뒤 촬영 안내까지 시간 */
+const T = {};
+function computeT(){
+  const L = Math.max(4, +CFG.lead || 8);
+  Object.assign(T, { appear:1.0, appearEnd:2.2, walk:2.6, walkEnd:Math.max(3.6, L-0.6),
+    announce:L, c3:L+2.5, c2:L+3.5, c1:L+4.5, shot:L+5.5 });
+}
+computeT();
+
+/* ---------------- 기본 요소 ---------------- */
+const $ = s => document.querySelector(s);
+const cv = $("#c"), ctx = cv.getContext("2d"), video = $("#v");
+let W, H, DPR;
+function resize(){
+  DPR = Math.min(window.devicePixelRatio||1, 2); W = innerWidth; H = innerHeight;
+  cv.width = W*DPR; cv.height = H*DPR; cv.style.width = W+"px"; cv.style.height = H+"px";
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+addEventListener("resize", resize); resize();
+
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const lerp=(a,b,k)=>a+(b-a)*k;
+const sstep=(a,b,t)=>{ const x=clamp((t-a)/(b-a),0,1); return x*x*(3-2*x); };
+const rnd=(a,b)=>a+Math.random()*(b-a);
+
+/* ---------------- 에셋 ---------------- */
+const A = { img:{}, snd:{} };
+["bg_before","bg_after"].forEach(k=>{          // 배경: jpg 우선, 없으면 png
+  const im=new Image(); im.onload=()=>{ A.img[k]=im; };
+  im.onerror=()=>{ const im2=new Image(); im2.onload=()=>{ A.img[k]=im2; }; im2.src=`assets/${k}.png`; };
+  im.src=`assets/${k}.jpg`;
+});
+["groom","bride","groom_ghost","bride_ghost"].forEach(k=>{
+  const im = new Image(); im.onload = ()=>{ A.img[k]=im; }; im.src = `assets/${k}.png`;
+});
+/* 몽달귀신(신랑)·손각시(신부) 영상 — 투명 배경 WebM. 처음엔 한삼·두루마리로 얼굴을 가리고, '하나'에서 내리며 얼굴을 드러냄 */
+const VID = {}, VID_SRC = { groom:"assets/mongdal_reveal.webm", bride:"assets/songaksi_reveal.webm" };
+const HOLD_T = 0.12, REVEAL_FROM = 0.35, REVEAL_RATE = 2.4;
+Object.entries(VID_SRC).forEach(([k,src])=>{
+  const v=document.createElement("video"); v.muted=true; v.playsInline=true; v.preload="auto"; v.loop=false;
+  v.addEventListener("loadeddata", ()=>{ VID[k]=v; try{ v.currentTime=HOLD_T; }catch(e){} }, {once:true});
+  v.src=src; v.load();
+});
+function vidHold(){ Object.values(VID).forEach(v=>{ try{ v.pause(); v.playbackRate=1; v.currentTime=HOLD_T; }catch(e){} }); }
+function vidReveal(){ Object.values(VID).forEach(v=>{ try{ v.currentTime=REVEAL_FROM; v.playbackRate=REVEAL_RATE; v.play().catch(()=>{}); }catch(e){} }); }
+["wedding","scare","shutter","v_start","v3","v2","v1"].forEach(k=>{
+  const a = new Audio(); a.preload="auto";
+  a.addEventListener("canplaythrough", ()=>{ A.snd[k]=a; }, {once:true});
+  a.addEventListener("error", ()=>{});
+  a.src = `assets/${k}.mp3`;
+});
+function playFile(k, vol=1){
+  const a = A.snd[k]; if(!a) return false;
+  try { a.currentTime=0; a.volume=vol; a.playbackRate=1; a.play().catch(()=>{}); } catch(e){ return false; }
+  return true;
+}
+
+/* ---------------- 오디오 (합성 대체음) ---------------- */
+let actx = null, synth = null;
+const BASE = 311.1; // 황종(E♭4) 근처
+const MEL = [[7,2],[9,1],[7,1],[5,2],[2,1],[5,1],[7,3],[0,1],[2,2],[5,2],[7,2],[9,1],[12,1],[9,2],[7,2],[5,2],[2,1],[0,1],[2,4]];
+function noiseSrc(ac, dur){
+  const b = ac.createBuffer(1, Math.floor(ac.sampleRate*dur), ac.sampleRate), d=b.getChannelData(0);
+  for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+  const s = ac.createBufferSource(); s.buffer=b; return s;
+}
+function tone(ac,out,f,t0,d){
+  const o=ac.createOscillator(), o2=ac.createOscillator(), g=ac.createGain(), g2=ac.createGain();
+  o.type="triangle"; o2.type="sine";
+  o.frequency.setValueAtTime(f*0.96,t0); o.frequency.exponentialRampToValueAtTime(f,t0+0.12);
+  o2.frequency.setValueAtTime(f*1.92,t0); o2.frequency.exponentialRampToValueAtTime(f*2,t0+0.12);
+  const lfo=ac.createOscillator(), lg=ac.createGain(); lfo.frequency.value=5.2;
+  lg.gain.setValueAtTime(0,t0); lg.gain.linearRampToValueAtTime(f*0.013,t0+d);
+  lfo.connect(lg); lg.connect(o.frequency);
+  g.gain.setValueAtTime(0,t0); g.gain.linearRampToValueAtTime(0.22,t0+0.06);
+  g.gain.setValueAtTime(0.22,t0+d*0.7); g.gain.linearRampToValueAtTime(0,t0+d*0.98);
+  g2.gain.value=0.3; o.connect(g); o2.connect(g2); g2.connect(g); g.connect(out);
+  [o,o2,lfo].forEach(x=>{ x.start(t0); x.stop(t0+d+0.05); });
+}
+function drum(ac,out,t0,strong){
+  const o=ac.createOscillator(), g=ac.createGain();
+  o.frequency.setValueAtTime(110,t0); o.frequency.exponentialRampToValueAtTime(45,t0+0.25);
+  g.gain.setValueAtTime(strong?0.6:0.3,t0); g.gain.exponentialRampToValueAtTime(0.001,t0+0.35);
+  o.connect(g); g.connect(out); o.start(t0); o.stop(t0+0.4);
+  const n=noiseSrc(ac,0.1), bp=ac.createBiquadFilter(), ng=ac.createGain();
+  bp.type="bandpass"; bp.frequency.value=2500;
+  ng.gain.setValueAtTime(0.22,t0); ng.gain.exponentialRampToValueAtTime(0.001,t0+0.08);
+  n.connect(bp); bp.connect(ng); ng.connect(out); n.start(t0);
+}
+function synthStart(){
+  const ac=actx, now=ac.currentTime;
+  const out=ac.createGain(), lp=ac.createBiquadFilter();
+  out.gain.setValueAtTime(0,now); out.gain.linearRampToValueAtTime(0.55,now+1.2);
+  lp.type="lowpass"; lp.frequency.value=4500; out.connect(lp); lp.connect(ac.destination);
+  const dr=ac.createOscillator(), dg=ac.createGain(); dr.frequency.value=BASE/2; dg.gain.value=0.1;
+  dr.connect(dg); dg.connect(out); dr.start();
+  const beat=60/66; let next=now+0.3, idx=0, nextDrum=now+0.3, dc=0;
+  const timer=setInterval(()=>{
+    while(next < ac.currentTime+0.4){ const [st,b]=MEL[idx%MEL.length]; tone(ac,out,BASE*2**(st/12),next,b*beat); idx++; next+=b*beat; }
+    while(nextDrum < ac.currentTime+0.4){ drum(ac,out,nextDrum,dc%4===0); dc++; nextDrum+=beat*2; }
+  },80);
+  synth={out,lp,dr,timer};
+}
+function synthStop(){
+  if(!synth) return; const s=synth, t=actx.currentTime; synth=null;
+  clearInterval(s.timer);
+  s.lp.frequency.cancelScheduledValues(t); s.lp.frequency.setValueAtTime(s.lp.frequency.value,t); s.lp.frequency.exponentialRampToValueAtTime(60,t+0.7);
+  s.dr.frequency.exponentialRampToValueAtTime(30,t+0.7);
+  s.out.gain.cancelScheduledValues(t); s.out.gain.setValueAtTime(s.out.gain.value,t); s.out.gain.linearRampToValueAtTime(0,t+0.8);
+  setTimeout(()=>{ try{ s.dr.stop(); s.out.disconnect(); }catch(e){} },1200);
+}
+let musicEl=null, tapeTimer=null;
+function startMusic(){
+  const a=A.snd.wedding;
+  if(a){ musicEl=a; clearInterval(tapeTimer); a.loop=true; a.preservesPitch=true; a.playbackRate=1; a.volume=0.9; a.currentTime=0; a.play().catch(()=>{}); }
+  else if(actx) synthStart();
+}
+function stopMusic(){ // 테이프가 늘어지듯 멈춤
+  if(musicEl){
+    const a=musicEl; musicEl=null; a.preservesPitch=false; let r=1;
+    clearInterval(tapeTimer);
+    tapeTimer=setInterval(()=>{ r-=0.06; if(r<=0.25){ clearInterval(tapeTimer); a.pause(); a.playbackRate=1; return; } a.playbackRate=r; a.volume=Math.max(0,a.volume-0.05); },40);
+  }
+  synthStop();
+}
+function scareSound(){
+  if(playFile("scare")) return; if(!actx) return;
+  const ac=actx,t=ac.currentTime,out=ac.createGain(); out.gain.value=0.9; out.connect(ac.destination);
+  const n=noiseSrc(ac,1.2), hp=ac.createBiquadFilter(), ng=ac.createGain();
+  hp.type="highpass"; hp.frequency.value=800; ng.gain.setValueAtTime(0.6,t); ng.gain.exponentialRampToValueAtTime(0.001,t+1.1);
+  n.connect(hp); hp.connect(ng); ng.connect(out); n.start(t);
+  [1,1.06].forEach(m=>{ const o=ac.createOscillator(), g=ac.createGain(); o.type="sawtooth";
+    o.frequency.setValueAtTime(700*m,t); o.frequency.exponentialRampToValueAtTime(1500*m,t+0.9);
+    g.gain.setValueAtTime(0.12,t); g.gain.exponentialRampToValueAtTime(0.001,t+1.2); o.connect(g); g.connect(out); o.start(t); o.stop(t+1.3); });
+  const b=ac.createOscillator(), bg=ac.createGain();
+  b.frequency.setValueAtTime(90,t); b.frequency.exponentialRampToValueAtTime(30,t+1);
+  bg.gain.setValueAtTime(0.8,t); bg.gain.exponentialRampToValueAtTime(0.001,t+1.2); b.connect(bg); bg.connect(out); b.start(t); b.stop(t+1.3);
+}
+function shutterSound(){
+  if(playFile("shutter")) return; if(!actx) return;
+  const ac=actx,t=ac.currentTime;
+  [0,0.07].forEach(d=>{ const n=noiseSrc(ac,0.05), g=ac.createGain(), bp=ac.createBiquadFilter();
+    bp.type="bandpass"; bp.frequency.value=3000; g.gain.setValueAtTime(0.5,t+d); g.gain.exponentialRampToValueAtTime(0.001,t+d+0.05);
+    n.connect(bp); bp.connect(g); g.connect(ac.destination); n.start(t+d); });
+}
+
+/* ---------------- 음성 안내 ---------------- */
+let koVoice=null;
+function pickVoice(){ try{ const vs=speechSynthesis.getVoices(); koVoice = vs.find(v=>/ko/i.test(v.lang) && /Google/i.test(v.name)) || vs.find(v=>/ko/i.test(v.lang)) || null; }catch(e){} }
+try{ speechSynthesis.onvoiceschanged=pickVoice; pickVoice(); }catch(e){}
+function say(fileKey, text, opt={}){
+  if(playFile(fileKey)) return;
+  try{ const u=new SpeechSynthesisUtterance(text); u.lang="ko-KR"; u.rate=opt.rate??0.95; u.pitch=opt.pitch??1; if(koVoice) u.voice=koVoice;
+       speechSynthesis.cancel(); speechSynthesis.speak(u); }catch(e){}
+}
+
+/* ---------------- 카메라 + 포즈 ---------------- */
+let stream=null, pose=null, lastVT=-1, found=null;
+async function startCam(id){
+  if(stream) stream.getTracks().forEach(t=>t.stop());
+  const c = { width:{ideal:1280}, height:{ideal:720} };
+  if(id) c.deviceId = { exact:id };
+  stream = await navigator.mediaDevices.getUserMedia({ video:c, audio:false });
+  video.srcObject = stream; await video.play();
+}
+async function listCams(){
+  const sel=$("#cam"); sel.innerHTML="";
+  const devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput");
+  devs.forEach((d,i)=>{ const o=document.createElement("option"); o.value=d.deviceId; o.textContent=d.label||`카메라 ${i+1}`; sel.appendChild(o); });
+  const cur = stream && stream.getVideoTracks()[0].getSettings().deviceId; if(cur) sel.value=cur;
+}
+async function initPose(){
+  const fs = await FilesetResolver.forVisionTasks(new URL("./mediapipe/wasm", import.meta.url).href);
+  const opts = d => ({ baseOptions:{ modelAssetPath:new URL("./mediapipe/pose_landmarker_lite.task", import.meta.url).href, delegate:d },
+                       runningMode:"VIDEO", numPoses:3, outputSegmentationMasks:true });
+  try { pose = await PoseLandmarker.createFromOptions(fs, opts("GPU")); }
+  catch(e){ pose = await PoseLandmarker.createFromOptions(fs, opts("CPU")); }
+}
+// 비디오를 화면 꽉 차게(cover) 그릴 때의 좌표
+function vrect(){
+  const vw=video.videoWidth||1280, vh=video.videoHeight||720, s=Math.max(W/vw,H/vh);
+  const dw=vw*s, dh=vh*s; return { dx:(W-dw)/2, dy:(H-dh)/2, dw, dh };
+}
+function mapPt(p,r){ let x=r.dx+p.x*r.dw; if(CFG.mirror) x=W-x; return { x, y:r.dy+p.y*r.dh }; }
+function inZone(x,y){ const z=CFG.zone; return x>=z.x*W && x<=(z.x+z.w)*W && y>=z.y*H && y<=(z.y+z.h)*H; }
+function detect(now){
+  if(!pose || video.readyState<2 || video.currentTime===lastVT) return;
+  lastVT = video.currentTime;
+  let res; try{ res = pose.detectForVideo(video, now); }catch(e){ return; }
+  const r=vrect(); let best=0, f=null;
+  for(const lm of res.landmarks){
+    if((lm[11].visibility??1)<0.4 || (lm[12].visibility??1)<0.4) continue;
+    const ls=mapPt(lm[11],r), rs=mapPt(lm[12],r), no=mapPt(lm[0],r);
+    const cx=(ls.x+rs.x)/2, cy=(ls.y+rs.y)/2, sw=Math.hypot(ls.x-rs.x, ls.y-rs.y);
+    if(sw>best && inZone(cx,cy)){ best=sw; f={ cx, cy, sw, top:Math.min(no.y,cy)-sw*0.6, pts:lm.map(p=>mapPt(p,r)) }; }
+  }
+  found=f;
+  buildMask(res, r);
+}
+/* ---------------- 사람 오려내기(세그멘테이션) ---------------- */
+const maskCv=document.createElement("canvas"), mctx=maskCv.getContext("2d");
+const personCv=document.createElement("canvas"), pcx=personCv.getContext("2d");
+let maskImg=null, maskReady=false;
+function buildMask(res, r){
+  const ms=res.segmentationMasks||[];
+  try{
+    const vw=video.videoWidth, vh=video.videoHeight;
+    let mw=vw, mh=vh, buf=null;
+    for(const m of ms){
+      mw=m.width; mh=m.height; const a=m.getAsFloat32Array();
+      if(!buf) buf=new Float32Array(a.length);
+      for(let i=0;i<a.length;i++) if(a[i]>buf[i]) buf[i]=a[i];
+    }
+    if(maskCv.width!==mw||maskCv.height!==mh){ maskCv.width=mw; maskCv.height=mh; maskImg=mctx.createImageData(mw,mh); }
+    const d=maskImg.data;
+    for(let i=0,j=0;i<mw*mh;i++,j+=4){ d[j]=d[j+1]=d[j+2]=255; d[j+3]=buf? Math.min(255, Math.max(0,(buf[i]-0.25)*400)) : 0; }
+    mctx.putImageData(maskImg,0,0);
+    if(CFG.keepChair){                      // 실제 의자 영역은 카메라 그대로 보이게 (부드러운 경계)
+      const c=CFG.chair; let x0=c.x*W, x1=(c.x+c.w)*W;
+      if(CFG.mirror){ const a=W-x1, b=W-x0; x0=a; x1=b; }
+      const sx=mw/r.dw, rx=(x0-r.dx)*sx, rw=(x1-x0)*sx, ry=(c.y*H-r.dy)*(mh/r.dh), rh=c.h*H*(mh/r.dh);
+      mctx.save(); mctx.filter=`blur(${Math.round(mw*0.012)}px)`; mctx.fillStyle="#fff";
+      mctx.fillRect(rx,ry,rw,rh); mctx.restore();
+    }
+    maskReady=true;
+  }catch(e){ maskReady=false; console.warn("mask",e); }
+  finally{ ms.forEach(m=>{ try{ m.close(); }catch(e){} }); }
+}
+function drawCover(im){
+  const s=Math.max(W/im.width,H/im.height), w=im.width*s, h=im.height*s;
+  ctx.drawImage(im,(W-w)/2,(H-h)/2,w,h);
+}
+let bgAfterNow=false;
+function drawScene(ghost,gt,steady){
+  let after = ghost;
+  if(ghost && !steady && gt<0.45) after = Math.random()<0.55;      // 번개 치듯 깜빡이며 흉가로
+  const bg = after ? A.img.bg_after : A.img.bg_before;             // 촬영 전 배경이 없으면 실제 카메라 화면
+  if(!(CFG.bgComp && maskReady && bg) || video.readyState<2){ drawVideo(); return; }
+  bgAfterNow = after;
+  drawCover(bg);
+  const vw=video.videoWidth, vh=video.videoHeight;
+  if(personCv.width!==vw||personCv.height!==vh){ personCv.width=vw; personCv.height=vh; }
+  pcx.globalCompositeOperation="source-over"; pcx.clearRect(0,0,vw,vh);
+  pcx.drawImage(video,0,0,vw,vh);
+  pcx.globalCompositeOperation="destination-in"; pcx.filter="blur(2px)";
+  pcx.drawImage(maskCv,0,0,vw,vh); pcx.filter="none"; pcx.globalCompositeOperation="source-over";
+  const r=vrect(); ctx.save();
+  if(CFG.mirror){ ctx.translate(W,0); ctx.scale(-1,1); }
+  if(after){ ctx.filter="saturate(.6) brightness(.85)"; }
+  ctx.drawImage(personCv,r.dx,r.dy,r.dw,r.dh); ctx.restore(); ctx.filter="none";
+}
+
+/* ---------------- 상태 머신 ---------------- */
+const S={ IDLE:0, SEQ:1, SHOW:2, COOL:3 };
+let state=S.IDLE, stateT=0, seat=0, lost=0, empty=0, delay=rnd(CFG.dmin,CFG.dmax);
+let cueIdx=0, count=0, ghostT=-1, flash=0, capturePending=false;
+const P={ cx:0, sw:0, top:0, init:false };
+const photo=document.createElement("canvas"), pctx=photo.getContext("2d");
+let photoReady=false;
+
+function setState(s,now){ state=s; stateT=now; }
+const CUES=[
+  { k:null,      f:()=>startMusic() },
+  { k:"announce",f:()=>say("v_start","사진 촬영을 시작합니다.") },
+  { k:"c3",      f:()=>{ count=3; say("v3","셋"); } },
+  { k:"c2",      f:()=>{ count=2; say("v2","둘"); } },
+  { k:"c1",      f:(now)=>{ count=1; ghostT=now; vidReveal(); stopMusic(); scareSound(); say("v1","하나...",{rate:0.55,pitch:0.1}); } },
+  { k:"shot",    f:()=>{ count=0; capturePending=true; } },
+];
+function startSeq(now){
+  if(!P.init){ P.cx=W/2; P.sw=W*0.12; P.top=H*0.3; P.init=true; }
+  cueIdx=0; count=0; ghostT=-1; photoReady=false; vidHold(); setState(S.SEQ,now);
+}
+function resetAll(now){ vidHold(); stopMusic(); try{speechSynthesis.cancel();}catch(e){} count=0; ghostT=-1; seat=0; delay=rnd(CFG.dmin,CFG.dmax); setState(S.IDLE,now); }
+
+function update(now,dt){
+  if(found){
+    const k = state===S.SEQ ? 0.06 : 0.3;
+    if(!P.init){ Object.assign(P,{cx:found.cx,sw:found.sw,top:found.top,init:true}); }
+    else { P.cx=lerp(P.cx,found.cx,k); P.sw=lerp(P.sw,found.sw,k); P.top=lerp(P.top,found.top,k); }
+  }
+  const t=(now-stateT)/1000;
+  if(state===S.IDLE){
+    if(found){ seat+=dt; lost=0; if(seat>=delay) startSeq(now); }
+    else { lost+=dt; if(lost>0.6) seat=0; }
+  } else if(state===S.SEQ){
+    while(cueIdx<CUES.length && t>=(CUES[cueIdx].k?T[CUES[cueIdx].k]:0)){
+      // 촬영은 귀신 얼굴이 완전히 드러난 뒤에 (영상이 늦으면 최대 1.2초 대기)
+      if(CUES[cueIdx].k==="shot" && VID.groom && VID.groom.currentTime<2.5 && t<T.shot+1.2) break;
+      CUES[cueIdx].f(now); cueIdx++; }
+  } else if(state===S.SHOW){
+    if(t>=CFG.show){ empty=0; setState(S.COOL,now); }
+  } else if(state===S.COOL){
+    empty = found ? 0 : empty+dt;
+    if(empty>1.5 || t>30){ seat=0; delay=rnd(CFG.dmin,CFG.dmax); setState(S.IDLE,now); }
+  }
+}
+
+/* ---------------- 그리기: 인물 (내장 그림) ---------------- */
+function ell(g,x,y,rx,ry,rot,fill){ g.beginPath(); g.ellipse(x,y,rx,ry,rot,0,Math.PI*2); g.fillStyle=fill; g.fill(); }
+function robePath(g,top,shoulder,botY,halfBot,ghost){
+  g.beginPath(); g.moveTo(-0.10,top); g.quadraticCurveTo(-0.19,top+0.01,-shoulder,top+0.08);
+  g.lineTo(-halfBot,botY);
+  if(ghost){ const n=12; for(let i=1;i<=n;i++){ const x=-halfBot+2*halfBot*i/n; g.lineTo(x-0.02, botY-0.04-((i*37)%7)/120); g.lineTo(x,botY); } }
+  else g.lineTo(halfBot,botY);
+  g.lineTo(shoulder,top+0.08); g.quadraticCurveTo(0.19,top+0.01,0.10,top); g.closePath();
+}
+function hair(g,t,len){
+  g.fillStyle="#050505"; g.beginPath(); g.moveTo(-0.066,0.12); g.quadraticCurveTo(-0.075,0.045,0,0.045); g.quadraticCurveTo(0.075,0.045,0.066,0.12);
+  g.lineTo(0.095,len);
+  for(let i=0;i<=10;i++){ const x=0.095-0.19*i/10; g.lineTo(x, len+Math.sin(i*1.7+t*2)*0.012+(i%2?0.025:0)); }
+  g.closePath(); g.fill();
+  g.strokeStyle="rgba(40,40,40,.9)"; g.lineWidth=0.003;
+  for(let i=0;i<14;i++){ const x=-0.08+0.16*i/13; g.beginPath(); g.moveTo(x*0.7,0.07); g.quadraticCurveTo(x+Math.sin(t*1.3+i)*0.012,0.3,x*1.15,len+0.03); g.stroke(); }
+}
+function eyes(g,t){
+  const a=0.75+0.25*Math.sin(t*23); g.save(); g.shadowColor="#ff1a1a"; g.shadowBlur=18;
+  ell(g,-0.022,0.135,0.01,0.005,0,`rgba(255,40,30,${a})`); ell(g,0.022,0.135,0.01,0.005,0,`rgba(255,40,30,${a})`); g.restore();
+}
+function stains(g){ ell(g,-0.08,0.42,0.03,0.05,0.3,"rgba(110,10,10,.5)"); ell(g,0.1,0.7,0.025,0.06,-0.2,"rgba(110,10,10,.4)"); }
+
+function groomShape(g,ghost,t){
+  const robe=ghost?"#cfd3cc":"#1f2b5e", dark=ghost?"#8f958c":"#121a3d";
+  const gr=g.createLinearGradient(-0.27,0,0.27,0); gr.addColorStop(0,dark); gr.addColorStop(0.5,robe); gr.addColorStop(1,dark);
+  robePath(g,0.2,0.21,0.995,0.27,ghost); g.fillStyle=gr; g.fill();
+  ell(g,0,0.215,0.075,0.035,0,ghost?"#8d938a":"#0b1130");                         // 단령 깃
+  if(!ghost){ g.fillStyle="#b8902f"; g.fillRect(-0.07,0.3,0.14,0.13);               // 흉배
+    g.strokeStyle="#e7c35a"; g.lineWidth=0.004; g.strokeRect(-0.064,0.306,0.128,0.118);
+    ell(g,0,0.365,0.035,0.017,-0.4,"#f0e6cf"); }
+  else stains(g);
+  g.fillStyle=ghost?"#7a7f77":"#8a1f24"; g.fillRect(-0.21,0.5,0.42,0.025);            // 각대
+  ell(g,-0.1,0.57,0.12,0.07,0.25,robe); ell(g,0.1,0.57,0.12,0.07,-0.25,robe);         // 맞잡은 소매
+  g.fillStyle=ghost?"#b9c2c0":"#21160f"; g.fillRect(-0.03,0.17,0.06,0.05);           // 목
+  const fg=g.createRadialGradient(0,0.13,0.01,0,0.13,0.08);
+  fg.addColorStop(0,ghost?"#d3dbd9":"#3a2a22"); fg.addColorStop(1,ghost?"#8e9896":"#0d0907");
+  ell(g,0,0.135,0.058,0.07,0,fg);
+  if(!ghost){
+    g.fillStyle="#0b0b0d"; g.beginPath(); g.roundRect(-0.064,0.05,0.128,0.06,0.015); g.fill();   // 사모
+    g.beginPath(); g.roundRect(-0.045,0.018,0.09,0.05,0.02); g.fill();
+    ell(g,-0.112,0.066,0.052,0.014,-0.15,"#0b0b0d"); ell(g,0.112,0.066,0.052,0.014,0.15,"#0b0b0d");
+    const sh=g.createLinearGradient(0,0.1,0,0.21); sh.addColorStop(0,"rgba(0,0,0,.97)"); sh.addColorStop(1,"rgba(0,0,0,.45)");
+    ell(g,0,0.14,0.059,0.071,0,sh);                                                  // 얼굴 그림자
+  } else {
+    hair(g,t,0.5); eyes(g,t);
+    g.save(); g.translate(0.02,0.06); g.rotate(0.35); g.fillStyle="#1a1a1a"; g.beginPath(); g.roundRect(-0.06,-0.03,0.12,0.05,0.015); g.fill();
+    ell(g,0.1,-0.005,0.045,0.012,0.1,"#1a1a1a"); g.restore();                     // 비뚤어진 사모
+  }
+}
+function brideShape(g,ghost,t){
+  g.fillStyle=ghost?"#bfc4bd":"#a11d2e";                                               // 홍치마
+  g.beginPath(); g.moveTo(-0.2,0.6); g.lineTo(-0.26,0.995); g.lineTo(0.26,0.995); g.lineTo(0.2,0.6); g.closePath(); g.fill();
+  const robe=ghost?"#d6dad3":"#2e6b3f";
+  g.beginPath(); g.moveTo(-0.09,0.2); g.quadraticCurveTo(-0.18,0.21,-0.2,0.28); g.lineTo(-0.23,0.86);
+  g.quadraticCurveTo(0,0.91,0.23,0.86); g.lineTo(0.2,0.28); g.quadraticCurveTo(0.18,0.21,0.09,0.2); g.closePath(); g.fillStyle=robe; g.fill();
+  if(!ghost){ g.strokeStyle="#d9b24a"; g.lineWidth=0.006; g.beginPath(); g.moveTo(-0.04,0.22); g.lineTo(-0.02,0.87); g.moveTo(0.04,0.22); g.lineTo(0.02,0.87); g.stroke(); }
+  else stains(g);
+  ell(g,0,0.115,0.07,0.07,0,"#0c0a09");                                                // 쪽머리 뒤
+  const fg=g.createRadialGradient(0,0.13,0.01,0,0.13,0.08);
+  fg.addColorStop(0,ghost?"#dfe6e4":"#3a2a22"); fg.addColorStop(1,ghost?"#97a19f":"#0d0907");
+  ell(g,0,0.135,0.055,0.068,0,fg);
+  const stripes=["#c8283a","#e8b931","#2a5da8","#e8e0cf","#c8283a","#2f8a4e"];
+  if(!ghost){
+    g.fillStyle="#111"; g.beginPath(); g.roundRect(-0.042,0.025,0.084,0.045,0.012); g.fill();   // 족두리
+    g.fillStyle="#e1b94c"; [-0.025,0,0.025].forEach(x=>{ g.beginPath(); g.arc(x,0.03,0.006,0,7); g.fill(); });
+    [-1,1].forEach(s=>{ g.save(); g.translate(s*0.115,0.25); g.rotate(s*0.55);           // 색동 소매(들어올림)
+      stripes.forEach((c,i)=>{ g.fillStyle=c; g.fillRect(-0.055,-0.09+i*0.03,0.11,0.031); }); g.restore(); });
+    g.fillStyle="#f5f1e6"; g.beginPath(); g.roundRect(-0.088,0.07,0.176,0.17,0.02); g.fill();   // 한삼으로 얼굴 가림
+    g.strokeStyle="rgba(150,140,120,.5)"; g.lineWidth=0.003;
+    for(let i=1;i<5;i++){ g.beginPath(); g.moveTo(-0.08+i*0.035,0.075); g.lineTo(-0.085+i*0.035,0.235); g.stroke(); }
+  } else {
+    hair(g,t,0.55); eyes(g,t);
+    g.save(); g.translate(-0.03,0.04); g.rotate(-0.4); g.fillStyle="#222"; g.beginPath(); g.roundRect(-0.04,-0.02,0.08,0.04,0.01); g.fill(); g.restore();
+    [-1,1].forEach(s=>{ ell(g,s*0.2,0.45,0.05,0.16,s*-0.1,robe);                       // 늘어진 소매
+      g.fillStyle="rgba(245,245,240,.92)"; g.beginPath(); g.moveTo(s*0.17,0.58); g.lineTo(s*0.24,0.58);   // 길게 늘어진 한삼
+      g.quadraticCurveTo(s*(0.25+Math.sin(t*3)*0.02),0.8,s*0.235,0.97); g.lineTo(s*0.185,0.97); g.quadraticCurveTo(s*0.19,0.8,s*0.17,0.58); g.fill(); });
+  }
+}
+function drawFig(kind,x,top,h,ghost,alpha,now,flick){
+  const t=now/1000; ctx.save(); ctx.globalAlpha=alpha;
+  if(ghost && flick){ x+=(Math.random()-0.5)*h*0.008; top+=(Math.random()-0.5)*h*0.004; }
+  const vid=VID[kind];
+  const im=A.img[ghost?kind+"_ghost":kind];
+  if(vid){
+    // 디코딩이 잠깐 늦어도 마지막 프레임을 유지(캐시)
+    if(!vid._c){ vid._c=document.createElement("canvas"); vid._c.width=400; vid._c.height=720; vid._cx=vid._c.getContext("2d"); vid._ok=false; }
+    if(vid.readyState>=2){ vid._cx.clearRect(0,0,400,720); vid._cx.drawImage(vid,0,0,400,720); vid._ok=true; }
+    // 영상 프레임: 400x720, 인물은 세로 6~696px
+    const dh=h*720/690, dw=dh*400/720, br=ghost?1:1+Math.sin(t*1.2+(kind==="bride"?1.3:0))*0.002;
+    ctx.translate(x, top+h); ctx.scale(1,br);
+    if(ghost && flick) ctx.globalAlpha=alpha*(0.45+Math.random()*0.55);
+    if(vid._ok) ctx.drawImage(vid._c,-dw/2,-h-dh*6/720,dw,dh);
+  }
+  else if(im){ const w=h*im.width/im.height; ctx.drawImage(im,x-w/2,top,w,h); }
+  else { ctx.translate(x,top); ctx.scale(h,h); (kind==="groom"?groomShape:brideShape)(ctx,ghost,t); }
+  ctx.restore();
+}
+
+/* ---------------- 그리기: 장면 ---------------- */
+function drawVideo(){
+  if(video.readyState<2){ ctx.fillStyle="#000"; ctx.fillRect(0,0,W,H); return; }
+  const r=vrect(); ctx.save();
+  if(CFG.mirror){ ctx.translate(W,0); ctx.scale(-1,1); }
+  ctx.drawImage(video,r.dx,r.dy,r.dw,r.dh); ctx.restore();
+}
+function grade(red){
+  ctx.fillStyle=red?`rgba(90,0,0,${0.3*red})`:"rgba(25,12,0,.22)"; ctx.fillRect(0,0,W,H);
+  const g=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*0.3,W/2,H/2,Math.max(W,H)*0.75);
+  g.addColorStop(0,"rgba(0,0,0,0)"); g.addColorStop(1,"rgba(0,0,0,.8)"); ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+}
+function drawCharacters(now,t,ghost,steady){
+  let top=P.top-P.sw*0.5, h=H*1.02-top; h=clamp(h,H*0.45,H*1.15); top=H*1.02-h;
+  const w=h*0.46, gap=P.sw*0.75+w*0.42;
+  const tgtL=clamp(P.cx-gap,w*0.3,W-w*0.3), tgtR=clamp(P.cx+gap,w*0.3,W-w*0.3);
+  const edgeL=w*0.45+W*0.02, edgeR=W-w*0.45-W*0.02;
+  const alpha=sstep(T.appear,T.appearEnd,t), k=sstep(T.walk,T.walkEnd,t);
+  let xL=lerp(edgeL,tgtL,k), xR=lerp(edgeR,tgtR,k);
+  const bob=(t>T.walk && t<T.walkEnd)? -Math.abs(Math.sin(t*3.2))*h*0.0035 : 0;   // 걸음 흔들림(작게)
+  let isGhost=ghost;
+  if(ghost){
+    const gt=(now-ghostT)/1000;
+    if(gt<0.35 && !steady && !VID.groom) isGhost = Math.floor(gt*20)%2===0;      // 깜빡이며 변신(내장 그림일 때)
+    const lean=sstep(0,0.6,gt)*0.14; xL+= (P.cx-xL)*lean; xR+=(P.cx-xR)*lean;
+  }
+  if(alpha<=0) return;
+  const flick = ghost && !steady && (now-ghostT)/1000<0.35;
+  drawFig("groom",xL,top+bob,h,isGhost,alpha,now,flick);
+  drawFig("bride",xR,top-bob,h,isGhost,alpha,now,flick);
+}
+function glitch(n){
+  for(let i=0;i<n;i++){ const y=Math.random()*H, hh=4+Math.random()*36, off=(Math.random()-0.5)*70;
+    ctx.drawImage(cv,0,y*DPR,cv.width,hh*DPR,off,y,W,hh); }
+}
+function takePhoto(){
+  photo.width=cv.width; photo.height=cv.height;
+  pctx.filter=CFG.sepia?"sepia(.55) contrast(1.08) brightness(.95)":"none";
+  pctx.drawImage(cv,0,0); pctx.filter="none";
+  const g=pctx.createRadialGradient(photo.width/2,photo.height/2,photo.width*0.25,photo.width/2,photo.height/2,photo.width*0.65);
+  g.addColorStop(0,"rgba(0,0,0,0)"); g.addColorStop(1,"rgba(20,8,0,.55)"); pctx.fillStyle=g; pctx.fillRect(0,0,photo.width,photo.height);
+  photoReady=true;
+  if(CFG.autosave){ try{ photo.toBlob(b=>{ if(!b) return; const a=document.createElement("a"); const d=new Date(), p=n=>String(n).padStart(2,"0");
+    a.download=`ghost_wedding_${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.jpg`;
+    a.href=URL.createObjectURL(b); a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),5000); },"image/jpeg",0.92); }catch(e){ console.warn("자동 저장 실패(로컬 서버로 여세요)",e); } }
+}
+function centerText(txt,y,size,color,glow){
+  ctx.save(); ctx.font=`700 ${size}px "Noto Serif KR","Nanum Myeongjo",serif`; ctx.textAlign="center"; ctx.textBaseline="middle";
+  if(glow){ ctx.shadowColor=glow; ctx.shadowBlur=size*0.4; } ctx.fillStyle=color; ctx.fillText(txt,W/2,y); ctx.restore();
+}
+function drawShow(now){
+  ctx.fillStyle="#0a0605"; ctx.fillRect(0,0,W,H);
+  if(!photoReady) return;
+  const remain=Math.max(0,Math.ceil(CFG.show-(now-stateT)/1000));
+  const maxW=W*0.8, maxH=H*0.72, ar=W/H; let pw=maxW, ph=pw/ar; if(ph>maxH){ ph=maxH; pw=ph*ar; }
+  const pad=Math.min(W,H)*0.02, x=(W-pw)/2, y=H*0.06;
+  ctx.fillStyle="#efe6d2"; ctx.fillRect(x-pad,y-pad,pw+pad*2,ph+pad*4.2);
+  ctx.drawImage(photo,x,y,pw,ph);
+  ctx.save(); ctx.font=`600 ${Math.round(pad*1.3)}px "Noto Serif KR",serif`; ctx.fillStyle="#3a2a1a"; ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.fillText("야한(夜限) 사진관 — 동명갤러리 귀신실", W/2, y+ph+pad*1.6); ctx.restore();
+  const s=Math.min(W,H);
+  centerText("지금 화면을 휴대폰으로 찍어가세요", H*0.9, s*0.042, "#f3e6c8", "#000");
+  centerText("Take a photo of the screen with your phone", H*0.95, s*0.022, "rgba(243,230,200,.7)");
+  ctx.save(); ctx.font=`700 ${s*0.05}px serif`; ctx.fillStyle="#d9b06b"; ctx.textAlign="right"; ctx.textBaseline="top"; ctx.fillText(remain,W-pad*2,pad*2); ctx.restore();
+}
+function drawDebug(){
+  const z=CFG.zone; ctx.save(); ctx.setLineDash([10,8]); ctx.strokeStyle="#ffcc00"; ctx.lineWidth=2;
+  ctx.strokeRect(z.x*W,z.y*H,z.w*W,z.h*H);
+  const c=CFG.chair; ctx.strokeStyle="#33ccff"; ctx.strokeRect(c.x*W,c.y*H,c.w*W,c.h*H); ctx.setLineDash([]);
+  if(found){ ctx.fillStyle="#0f0"; found.pts.forEach(p=>{ ctx.beginPath(); ctx.arc(p.x,p.y,3,0,7); ctx.fill(); });
+    ctx.fillStyle="#f0f"; ctx.beginPath(); ctx.arc(found.cx,found.cy,8,0,7); ctx.fill(); }
+  ctx.fillStyle="rgba(0,0,0,.6)"; ctx.fillRect(10,10,330,62); ctx.fillStyle="#fff"; ctx.font="14px monospace";
+  ctx.fillText(`state:${["IDLE","SEQ","SHOW","COOL"][state]}  person:${found?"YES":"no"}`,20,32);
+  ctx.fillText(`seat:${seat.toFixed(1)}/${delay.toFixed(1)}s  fps:${fps.toFixed(0)}`,20,54); ctx.restore();
+}
+
+/* ---------------- 메인 루프 ---------------- */
+let last=performance.now(), fps=60;
+function loop(now){
+  const dt=Math.min(0.1,(now-last)/1000); last=now; fps=lerp(fps,1/Math.max(dt,0.001),0.05);
+  detect(now); update(now,dt);
+  const t=(now-stateT)/1000;
+  if(state===S.SHOW){ drawShow(now); }
+  else {
+    const ghost = state===S.SEQ && ghostT>0;
+    const gt = ghost ? (now-ghostT)/1000 : 0;
+    ctx.save();
+    if(ghost && !capturePending && gt<0.8){ const a=(1-gt/0.8)*14; ctx.translate(rnd(-a,a),rnd(-a,a)); }
+    drawScene(ghost,gt,capturePending); grade(ghost?1:0);
+    if(state===S.SEQ) drawCharacters(now,t,ghost,capturePending);
+    ctx.restore();
+    if(ghost && !capturePending) glitch(gt<0.5?8:2);
+    if(capturePending){ takePhoto(); capturePending=false; shutterSound(); flash=1; setState(S.SHOW,now); }
+    else {
+      const s=Math.min(W,H);
+      if(state===S.IDLE && seat===0){ const a=0.6+0.4*Math.sin(now/600);
+        centerText("의자에 앉아 혼례 사진을 찍어보세요", H*0.88, s*0.04, `rgba(240,225,195,${a})`, "#000");
+        centerText("Sit on the chair for a wedding photo", H*0.93, s*0.022, `rgba(240,225,195,${a*0.7})`); }
+      if(state===S.SEQ && count>0){
+        const ct=((t-(count===3?T.c3:count===2?T.c2:T.c1))%1+1)%1;
+        centerText(String(count), H*0.42, s*(0.28-ct*0.06), count===1?`rgba(255,50,40,${1-ct*0.5})`:`rgba(255,245,220,${1-ct*0.6})`, count===1?"#f00":"#000");
+      }
+      if(state===S.SEQ && t>=T.announce && t<T.c3) centerText("사진 촬영을 시작합니다", H*0.14, s*0.045, "#f3e6c8", "#000");
+      if(state===S.COOL) centerText("다음 분은 잠시 후 앉아주세요", H*0.9, s*0.03, "rgba(240,225,195,.7)");
+    }
+  }
+  if(flash>0){ ctx.fillStyle=`rgba(255,255,255,${flash})`; ctx.fillRect(0,0,W,H); flash=Math.max(0,flash-dt*2.2); }
+  if(CFG.debug || zoneEdit) drawDebug();
+  if(zoneDrag) { ctx.strokeStyle="#f60"; ctx.lineWidth=3; ctx.strokeRect(zoneDrag.x0,zoneDrag.y0,zoneDrag.x1-zoneDrag.x0,zoneDrag.y1-zoneDrag.y0); }
+  requestAnimationFrame(loop);
+}
+
+/* ---------------- UI ---------------- */
+const panel=$("#panel");
+function syncPanel(){ $("#mirror").checked=CFG.mirror; $("#dmin").value=CFG.dmin; $("#dmax").value=CFG.dmax; $("#lead").value=CFG.lead; $("#show").value=CFG.show;
+  $("#sepia").checked=CFG.sepia; $("#autosave").checked=CFG.autosave; $("#debug").checked=CFG.debug; $("#bgComp").checked=CFG.bgComp; $("#keepChair").checked=CFG.keepChair; }
+syncPanel();
+["mirror","sepia","autosave","debug","bgComp","keepChair"].forEach(id=>$("#"+id).addEventListener("change",e=>{ CFG[id]=e.target.checked; saveCfg(); }));
+["dmin","dmax","lead","show"].forEach(id=>$("#"+id).addEventListener("change",e=>{ CFG[id]=parseFloat(e.target.value)||DEF[id];
+  if(CFG.dmax<CFG.dmin) CFG.dmax=CFG.dmin; syncPanel(); saveCfg(); computeT(); delay=rnd(CFG.dmin,CFG.dmax); }));
+$("#cam").addEventListener("change",async e=>{ CFG.cam=e.target.value; saveCfg(); try{ await startCam(CFG.cam); }catch(err){ alert("카메라 전환 실패: "+err.message); } });
+const togglePanel=()=>{ const open=panel.style.display!=="block"; panel.style.display=open?"block":"none"; document.body.classList.toggle("panel-open",open); if(!open) zoneEdit=false; };
+let zoneEdit=false, zoneDrag=null, editKey="zone";
+$("#zoneBtn").onclick=()=>{ zoneEdit=true; editKey="zone"; };
+$("#chairBtn").onclick=()=>{ zoneEdit=true; editKey="chair"; };
+$("#testBtn").onclick=()=>startSeq(performance.now());
+cv.addEventListener("mousedown",e=>{ if(zoneEdit) zoneDrag={x0:e.clientX,y0:e.clientY,x1:e.clientX,y1:e.clientY}; });
+cv.addEventListener("mousemove",e=>{ if(zoneDrag){ zoneDrag.x1=e.clientX; zoneDrag.y1=e.clientY; } });
+addEventListener("mouseup",()=>{ if(!zoneDrag) return; const d=zoneDrag; zoneDrag=null;
+  const x=Math.min(d.x0,d.x1), y=Math.min(d.y0,d.y1), w=Math.abs(d.x1-d.x0), h=Math.abs(d.y1-d.y0);
+  if(w>20 && h>20){ CFG[editKey]={x:x/W,y:y/H,w:w/W,h:h/H}; saveCfg(); zoneEdit=false; } });
+addEventListener("keydown",e=>{
+  const k=e.key.toLowerCase(); if(e.target.tagName==="INPUT") return;
+  if(k==="s") togglePanel();
+  else if(k==="f"){ if(!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{}); else document.exitFullscreen(); }
+  else if(k==="d"){ CFG.debug=!CFG.debug; saveCfg(); syncPanel(); }
+  else if(k==="t") startSeq(performance.now());
+  else if(k==="r") resetAll(performance.now());
+});
+
+/* ---------------- 시작 ---------------- */
+$("#start").addEventListener("click", async ()=>{
+  const msg=$("#msg"); msg.style.color="#e9dcc3"; msg.textContent="카메라와 인식 모델을 불러오는 중…";
+  try{
+    actx = actx || new (window.AudioContext||window.webkitAudioContext)(); await actx.resume();
+    try{ speechSynthesis.speak(new SpeechSynthesisUtterance(" ")); }catch(e){}
+    try{ await startCam(CFG.cam); }catch(e){ await startCam(""); }
+    await listCams();
+    await initPose();
+    $("#start").style.display="none";
+    document.documentElement.requestFullscreen?.().catch(()=>{});
+    stateT=performance.now(); requestAnimationFrame(loop);
+  }catch(err){ msg.style.color="#f08a7a"; msg.textContent="시작 실패: "+(err.message||err)+" (카메라 권한과 인식 모델을 확인하세요)"; console.error(err); }
+});
+</script>
+</body>
+</html>

@@ -9,6 +9,15 @@
     "standalone": true
   },
   {
+    "id": "yahan-photo-studio",
+    "title": "야한(夜限) 사진관",
+    "tagline": "하나를 세면 두 귀신의 얼굴이 드러납니다.",
+    "description": "의자에 앉아 손각시와 몽달귀신 사이에서 혼례 사진을 찍습니다.",
+    "input": "카메라 · 착석",
+    "entry": "works/wedding/yahan-photo-studio/index.html",
+    "standalone": true
+  },
+  {
     "id": "wedding",
     "title": "빈자리의 혼례 · 손각시와 몽달귀신",
     "tagline": "의자가 채워지면, 혼례가 시작된다.",
