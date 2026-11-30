@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {AudioOutput,VoiceGraph} from '../site/works/jangsan/audio-routing.mjs';
-import {LiftDecision,PersonTracker,PhoneTracker,lightMetrics,makeReference,normalizeProfile,normalizeRoi,
+import {LiftDecision,PersonTracker,PhoneTracker,defaultArmHold,lightMetrics,makeReference,normalizeProfile,normalizeRoi,
   phoneSample,profileMatches,referenceSeparation} from '../site/works/jangsan/detection.mjs';
 
 const roi=normalizeRoi({x:.30,y:.29,w:.40,h:.42});
@@ -81,15 +81,16 @@ test('a dark or covered cradle is unavailable instead of a negative handset vote
   assert.equal(lightMetrics(frame({dark:true}).pixels).confidence,0);
 });
 
-function landmarks({x=.50,y=.30,scale=1,hand='down',upper=false,occluded=false,confidence=.96}={}){
-  const lower=hand==='down', scratch=hand==='scratch', face=hand==='face';
+function landmarks({x=.50,y=.30,scale=1,hand='down',upper=false,occluded=false,hiddenFace=false,elbowRaised=false,confidence=.96}={}){
   const points=Array.from({length:33},()=>({x,y,visibility:0}));
   const point=(index,dx,dy,visibility=confidence)=>{points[index]={x:x+dx*scale,y:y+dy*scale,visibility};};
-  point(0,0,-.013);point(2,-.026,-.03);point(5,.026,-.03);
-  point(7,-.043,0);point(8,.043,0);
+  if(!hiddenFace){
+    point(0,0,-.013);point(2,-.026,-.03);point(5,.026,-.03);
+    point(7,-.043,0);point(8,.043,0);
+  }
   point(11,-.085,.145);point(12,.085,.145);
-  point(13,-.106,.235);point(14,.115,.245);
-  const handLoc=lower?[-.115,.330]:scratch?[-.045,-.15]:face?[.008,.035]:[-.052,.035];
+  point(13,-.14,elbowRaised?.13:.235);point(14,.115,.245);
+  const handLoc={down:[-.115,.330],chest:[-.18,.19],waist:[-.18,.26],scratch:[-.045,-.15],out:[-.29,.17],inner:[-.075,.17]}[hand];
   const vis=occluded?.08:confidence;
   point(15,...handLoc,vis);point(17,handLoc[0]-.004,handLoc[1]-.006,vis);
   point(19,handLoc[0]+.005,handLoc[1]-.005,vis);
@@ -108,7 +109,7 @@ test('bright full body, low and high camera framing, dim upper body and partial 
   ]){
     const t=new PersonTracker();
     assert.ok(feedPose(t,[landmarks(geometry)],0,{quality}).detected,label);
-    const raised=feedPose(t,[landmarks({...geometry,hand:'ear'})],240,{quality}).gesture;
+    const raised=feedPose(t,[landmarks({...geometry,hand:'chest',hiddenFace:true})],240,{quality}).gesture;
     assert.equal(raised.since,240,label);
     assert.ok(raised.available,label);
     assert.ok(feedPose(t,[landmarks({...geometry,occluded:true})],340,{quality}).detected,label);
@@ -118,68 +119,90 @@ test('bright full body, low and high camera framing, dim upper body and partial 
   assert.equal(feedPose(new PersonTracker(),[landmarks({confidence:.23})],100).detected,false);
 });
 
-test('head scratch, hand across face and a hand already at the ear do not count',()=>{
+test('a raised elbow works with the wrist and face hidden, and a pose may already be raised on first sight',()=>{
   const t=new PersonTracker();
-  feedPose(t,[landmarks()],0);
-  assert.equal(feedPose(t,[landmarks({hand:'scratch'})],200).gesture.since,null);
-  assert.equal(feedPose(t,[landmarks({hand:'face'})],300).gesture.since,null);
-  const fresh=new PersonTracker();
-  assert.equal(feedPose(fresh,[landmarks({hand:'ear'})],500).gesture.since,null);
-  feedPose(fresh,[landmarks()],600);
-  assert.equal(feedPose(fresh,[landmarks({hand:'ear'})],1500).gesture.since,null,'frames cannot bridge a camera disconnect');
+  const geometry={hiddenFace:true,occluded:true,elbowRaised:true,upper:true};
+  const result=feedPose(t,[landmarks(geometry)],0);
+  assert.ok(result.detected);
+  assert.equal(result.gesture.since,0);
+  assert.equal(feedPose(t,[landmarks(geometry)],200).gesture.since,0);
+  assert.equal(feedPose(t,[landmarks({...geometry,occluded:false})],250).gesture.since,0,'raised elbow with a visible low wrist');
+  assert.equal(feedPose(t,[landmarks({...geometry,elbowRaised:false})],300).gesture.since,null);
+});
+
+test('a brief scratch, moving arm or interrupted camera frames do not qualify as a continuous hold',()=>{
+  const t=new PersonTracker(),decision=new LiftDecision();
+  const observe=(time,hand)=>decide(decision,time,unavailablePhone,feedPose(t,[landmarks({hand})],time).gesture);
+  for(const [time,hand] of [[0,'down'],[200,'scratch'],[500,'down'],[650,'chest'],[950,'out'],[1250,'inner'],[1600,'chest'],[2050,'chest']]){
+    assert.equal(observe(time,hand).confirmed,false);
+  }
+  assert.equal(feedPose(t,[landmarks({hand:'chest'})],2550).gesture.since,2550);
+});
+
+test('an observable lift can end below chest height and still qualify once held',()=>{
+  const t=new PersonTracker(),decision=new LiftDecision();
+  const observe=(time,hand)=>decide(decision,time,unavailablePhone,feedPose(t,[landmarks({hand})],time).gesture);
+  assert.equal(observe(0,'waist').confirmed,false);
+  assert.equal(observe(100,'down').confirmed,false);
+  for(const time of [300,600,900,1200])assert.equal(observe(time,'waist').confirmed,false);
+  assert.equal(observe(1300,'waist').confirmed,true);
 });
 
 test('a larger second visitor cannot donate their hand gesture during the first visitor’s ring',()=>{
   const tracker=new PersonTracker(),target={x:.34,y:.28,scale:.83,upper:true},other={x:.71,y:.20,scale:1.1};
   const initial=feedPose(tracker,[landmarks(target),landmarks(other)],0,{zone:{x:.35}});
   assert.ok(initial.landmarks[0].x<.5);
-  const after=feedPose(tracker,[landmarks({...other,hand:'ear'}),landmarks(target)],140,{locked:true});
+  const after=feedPose(tracker,[landmarks({...other,hand:'chest'}),landmarks(target)],140,{locked:true});
   assert.equal(after.gesture.id,initial.gesture.id);
   assert.equal(after.gesture.since,null);
-  assert.equal(feedPose(tracker,[landmarks({...other,hand:'ear'})],340,{locked:true}).detected,false);
-  assert.equal(feedPose(tracker,[landmarks({...target,hand:'ear'})],490,{locked:true}).gesture.since,490);
+  assert.equal(feedPose(tracker,[landmarks({...other,hand:'chest'})],340,{locked:true}).detected,false);
+  assert.equal(feedPose(tracker,[landmarks({...target,hand:'chest'})],490,{locked:true}).gesture.since,490);
 });
 
-const decide=(d,at,phone,gesture,mode='auto',extra={})=>d.update({at,active:true,phone,gesture,mode,hold:650,...extra});
-test('automatic and combined modes require a real pickup with an ordered, held call pose',()=>{
-  for(const mode of ['auto','both']){
-    const d=new LiftDecision(),down=phoneState('down');
-    decide(d,0,down,gestureState(),mode);
-    assert.equal(decide(d,700,down,gestureState(200),mode).confirmed,false);
-    assert.equal(decide(d,1400,phoneState('up',1200),gestureState(),mode).confirmed,false);
-    assert.equal(decide(d,2100,phoneState('up',1200),gestureState(1820),mode).confirmed,false);
-    assert.equal(decide(d,2500,phoneState('up',1200),gestureState(1820),mode).confirmed,true);
-    assert.match(decide(d,2900,phoneState('up',1200),gestureState(1820),mode).reason,/1회/);
-    d.update({at:3000,active:false});
-    assert.equal(decide(d,5000,phoneState('up',1200),gestureState(1820),mode).confirmed,false);
-  }
+const decide=(d,at,phone,gesture,mode='auto',extra={})=>d.update({at,active:true,phone,gesture,mode,...extra});
+test('combined mode still requires a real pickup with a held raised arm',()=>{
+  const d=new LiftDecision(),down=phoneState('down'),mode='both';
+  decide(d,0,down,gestureState(),mode);
+  assert.equal(decide(d,1250,down,gestureState(200),mode).confirmed,false);
+  assert.equal(decide(d,1600,phoneState('up',1400),gestureState(),mode).confirmed,false);
+  assert.equal(decide(d,2600,phoneState('up',1400),gestureState(1820),mode).confirmed,false);
+  assert.equal(decide(d,2820,phoneState('up',1400),gestureState(1820),mode).confirmed,true);
+  assert.match(decide(d,3100,phoneState('up',1400),gestureState(1820),mode).reason,/1회/);
+  d.update({at:3200,active:false});
+  assert.equal(decide(d,5000,phoneState('up',1400),gestureState(1820),mode).confirmed,false);
   const late=new LiftDecision();
   decide(late,0,phoneState('down'),gestureState(),'both');
   decide(late,400,phoneState('up',200),gestureState(),'both');
   assert.equal(decide(late,6500,phoneState('up',200),gestureState(5300),'both').confirmed,false);
 });
 
-test('single evidence takes longer in auto, strict modes never borrow an unavailable signal',()=>{
+test('automatic mode accepts a stable arm in one second with or without a calibrated cradle',()=>{
+  for(const phone of [unavailablePhone,phoneState('down')]){
+    const d=new LiftDecision(),arm=gestureState(200);
+    decide(d,0,phone,gestureState());
+    assert.match(decide(d,1199,phone,arm).reason,/999 \/ 1000/);
+    assert.equal(decide(d,200+defaultArmHold,phone,arm).confirmed,true);
+  }
+  const alreadyRaised=new LiftDecision();
+  const arm=gestureState(200);
+  assert.equal(decide(alreadyRaised,2000,unavailablePhone,arm,'auto',{active:false}).confirmed,false);
+  assert.equal(decide(alreadyRaised,2100,unavailablePhone,arm).confirmed,false);
+  assert.equal(decide(alreadyRaised,3099,unavailablePhone,arm).confirmed,false);
+  assert.equal(decide(alreadyRaised,3100,unavailablePhone,arm).confirmed,true);
+});
+
+test('cradle-only evidence takes longer in auto and the explicit modes keep their constraints',()=>{
   const roiOnly=new LiftDecision();
   decide(roiOnly,0,phoneState('down'),gestureState(null,false));
   assert.equal(decide(roiOnly,900,phoneState('up',200),gestureState(null,false)).confirmed,false);
   assert.equal(decide(roiOnly,1550,phoneState('up',200),gestureState(null,false)).confirmed,true);
-  const poseOnly=new LiftDecision();
-  decide(poseOnly,0,unavailablePhone,gestureState());
-  assert.equal(decide(poseOnly,900,unavailablePhone,gestureState(200)).confirmed,false);
-  assert.equal(decide(poseOnly,1700,unavailablePhone,gestureState(200)).confirmed,true);
-  const transient=new LiftDecision();
-  decide(transient,0,phoneState('down'),gestureState());
-  decide(transient,1400,phoneState('down'),gestureState(200));
-  assert.equal(decide(transient,1700,unavailablePhone,gestureState(200)).confirmed,false);
-  assert.equal(decide(transient,1800,phoneState('down'),gestureState(200)).confirmed,false);
   const both=new LiftDecision();
   decide(both,0,phoneState('down'),gestureState(null,false),'both');
   assert.equal(decide(both,1800,phoneState('up',200),gestureState(null,false),'both').confirmed,false);
   assert.equal(decide(new LiftDecision(),2500,unavailablePhone,gestureState(null,false)).confirmed,false);
   const explicitRoi=new LiftDecision();
   decide(explicitRoi,0,phoneState('down'),gestureState(),'roi');
-  assert.equal(decide(explicitRoi,1100,phoneState('up',200),gestureState(),'roi').confirmed,true);
+  assert.equal(decide(explicitRoi,1200,phoneState('up',200),gestureState(),'roi').confirmed,true);
   const explicitPose=new LiftDecision();
   decide(explicitPose,0,phoneState('down'),gestureState(),'gesture');
   assert.equal(decide(explicitPose,1250,phoneState('down'),gestureState(200),'gesture').confirmed,true);

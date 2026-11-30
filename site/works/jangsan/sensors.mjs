@@ -1,5 +1,5 @@
 import {Cameras} from './cameras.mjs';
-import {LiftDecision,PersonTracker,PhoneTracker,makeReference,phoneSample,profileMatches,referenceSeparation} from './detection.mjs';
+import {LiftDecision,PersonTracker,PhoneTracker,makeReference,phoneSample,profileMatches,referenceSeparation} from './detection.mjs?v=arm-hold';
 
 function noPerson(reason) {
   return {detected:false,count:0,landmarks:null,size:0,confidence:0,
@@ -81,8 +81,8 @@ export class Sensors {
     }catch(error){
       if(++this.poseFailures>=3)this.lastPoseError='관절 분석 오류: '+error.message;
     }
-    const {minSize,earDist,roi}=this.settings;
-    this.person=this.personTracker.update(poses,{at,locked,minSize,sensitivity:earDist,quality:frame.light.confidence,
+    const {minSize,armSensitivity,roi}=this.settings;
+    this.person=this.personTracker.update(poses,{at,locked,minSize,sensitivity:armSensitivity,quality:frame.light.confidence,
       aspect:frame.sourceWidth/frame.sourceHeight,zone:this.cameras.one?{x:roi.x+roi.w/2}:null});
     if(this.lastPoseError)this.person.gesture.reason=this.lastPoseError;
   }

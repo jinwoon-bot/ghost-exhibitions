@@ -1,4 +1,5 @@
-export const liftModes = {auto:'자동', roi:'전화기 영역', gesture:'손과 귀 자세', both:'두 조건 결합'};
+export const liftModes = {auto:'자동', roi:'전화기 영역', gesture:'팔 들기', both:'두 조건 결합'};
+export const defaultArmHold = 1000;
 export const frameLimit = 700;
 const cap = (value, min=0, max=1) => Math.min(max, Math.max(min, value));
 const average = values => values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -132,43 +133,49 @@ function describePose(landmarks,aspect,minSize,zone) {
   const shoulders=[landmarks[11],landmarks[12]].filter(usable);
   const hips=[landmarks[23],landmarks[24]].filter(usable);
   const head=usable(nose)?nose:ears.length===2?middle(...ears):null;
-  if(!head||(!shoulders.length&&!hips.length))return null;
+  if(!shoulders.length&&!hips.length)return null;
+  if(!head&&(!shoulders.length||shoulders.length+hips.length<2))return null;
   const shoulder=shoulders.length===2?middle(...shoulders):shoulders[0];
+  const hip=hips.length===2?middle(...hips):hips[0];
+  const torsoSpan=shoulders.length<2&&shoulder&&hip?distance(shoulder,hip,aspect)*.66:0;
   const eyeSpan=usable(landmarks[2])&&usable(landmarks[5])?distance(landmarks[2],landmarks[5],aspect):0;
-  const scale=Math.max(.035, shoulders.length===2?distance(...shoulders,aspect):0, ears.length===2?distance(...ears,aspect)*1.75:0,eyeSpan*3);
-  const visible=[head,...shoulders,...hips,...[landmarks[25],landmarks[26],landmarks[27],landmarks[28]].filter(usable)];
+  const scale=Math.max(.035, shoulders.length===2?distance(...shoulders,aspect):0, ears.length===2?distance(...ears,aspect)*1.75:0,eyeSpan*3,torsoSpan);
+  const core=[head,...shoulders,...hips].filter(Boolean);
+  const visible=[...core,...[landmarks[25],landmarks[26],landmarks[27],landmarks[28]].filter(usable)];
   const span=Math.max(...visible.map(point=>point.y))-Math.min(...visible.map(point=>point.y));
   const size=Math.max(span,scale*2.15);
-  const confidence=average([visibility(head),...shoulders.map(visibility),...hips.map(visibility)])*(shoulders.length===2?1:.85);
+  const confidence=average(core.map(visibility))*(shoulders.length===2?1:.85);
   if(size<minSize||confidence<.44)return null;
-  const position=shoulder?middle(head,shoulder):head;
+  const position=shoulder&&head?middle(head,shoulder):shoulder??head;
   const proximity=zone?Math.abs(position.x-zone.x):0;
-  return {landmarks,head,position,scale,size,confidence,rank:confidence*.38+Math.min(size,1)*.45-proximity*.62};
+  return {landmarks,position,scale,size,confidence,rank:confidence*.38+Math.min(size,1)*.45-proximity*.62};
 }
 
-const hands = [[7,13,15,17,19],[8,14,16,18,20]];
-function gestureGeometry(person,aspect,sensitivity) {
-  return hands.map(([earIndex,elbowIndex,wristIndex,pinkyIndex,indexIndex])=>{
-    const lm=person.landmarks,ear=lm[earIndex],elbow=lm[elbowIndex],wrist=lm[wristIndex];
-    if(!usable(ear)||!usable(wrist)||!usable(elbow))return null;
-    const head=person.head,scale=person.scale;
-    const hand=[wrist,lm[pinkyIndex],lm[indexIndex]].filter(usable);
-    const wristGap=distance(wrist,ear,aspect)/scale;
-    const gap=Math.min(...hand.map(point=>distance(point,ear,aspect)))/scale;
-    const side=Math.sign(ear.x-head.x);
-    const atSide=Math.abs(ear.x-head.x)*aspect<scale*.05||((wrist.x-head.x)*aspect*side)>-scale*.04;
-    const handHeight=(wrist.y-ear.y)/scale;
-    const close=cap(sensitivity,.3,1.5)*.53;
-    const near=gap<close&&wristGap<close+.20&&atSide&&handHeight>-.27&&handHeight<.45&&elbow.y-wrist.y>scale*.19;
-    const lower=wrist.y>ear.y+scale*.66&&wristGap>Math.max(.72,close+.26);
-    return {near,lower,wrist,confidence:Math.min(visibility(ear),visibility(wrist),visibility(elbow)),
-      gap:wristGap};
+const arms = [[11,12,13,15],[12,11,14,16]];
+function armGeometry(person,sensitivity) {
+  const allowance=cap(sensitivity,.3,1.5);
+  return arms.map(([shoulderIndex,oppositeIndex,elbowIndex,wristIndex])=>{
+    const lm=person.landmarks,own=lm[shoulderIndex],other=lm[oppositeIndex];
+    const shoulder=usable(own)?own:usable(other)?other:null;
+    const elbow=usable(lm[elbowIndex])?lm[elbowIndex]:null;
+    const wrist=usable(lm[wristIndex])?lm[wristIndex]:null;
+    if(!shoulder||(!wrist&&!elbow))return null;
+    const describe=(marker,source,limit)=>{
+      if(!marker)return null;
+      const point={x:marker.x-shoulder.x,y:marker.y-shoulder.y};
+      const depth=point.y/person.scale;
+      return {raised:depth<=limit,nearLimit:depth<=limit+.09,depth,point,source,
+        confidence:Math.min(visibility(shoulder),visibility(marker))};
+    };
+    const atWrist=describe(wrist,'wrist',.22+.21*allowance);
+    const atElbow=describe(elbow,'elbow',.09+.10*allowance);
+    return atWrist?.raised?atWrist:atElbow?.raised?atElbow:atWrist??atElbow;
   });
 }
 
 export class PersonTracker {
   constructor(){this.reset();this.generation=0;}
-  reset(){this.person=null;this.lastSeen=-Infinity;this.handHistory=hands.map(()=>({}));}
+  reset(){this.person=null;this.lastSeen=-Infinity;this.armHistory=arms.map(()=>({}));}
   update(landmarks,{at,aspect=1,minSize=.25,sensitivity=1,zone,quality=1,locked=false}) {
     const candidates=landmarks.map(points=>describePose(points,aspect,minSize,zone)).filter(Boolean);
     candidates.sort((a,b)=>b.rank-a.rank);
@@ -182,49 +189,59 @@ export class PersonTracker {
     }
     if(!selected&&(!this.person||(!locked&&at-this.lastSeen>570))){
       selected=candidates[0]??null;
-      if(selected){this.handHistory=hands.map(()=>({}));this.generation++;}
+      if(selected){this.armHistory=arms.map(()=>({}));this.generation++;}
     }
     if(!selected){
-      if(at-this.lastSeen>frameLimit)this.handHistory=hands.map(()=>({}));
+      if(at-this.lastSeen>frameLimit)this.armHistory=arms.map(()=>({}));
       return {detected:false,count:candidates.length,landmarks:null,size:0,confidence:0,
         gesture:{available:false,confidence:0,since:null,id:this.generation,reason:'선택한 관객의 관절을 볼 수 없음'}};
     }
-    if(at-this.lastSeen>frameLimit)this.handHistory=hands.map(()=>({}));
+    if(at-this.lastSeen>frameLimit)this.armHistory=arms.map(()=>({}));
     this.person=selected;this.lastSeen=at;
-    const geometry=gestureGeometry(selected,aspect,sensitivity);
-    const scores=geometry.map((hand,index)=>this.updateHand(hand,index,at,aspect,selected.scale,quality));
+    const geometry=armGeometry(selected,sensitivity);
+    const scores=geometry.map((arm,index)=>this.updateArm(arm,index,at,aspect,selected.scale,quality));
     const held=scores.filter(score=>score.since!==null).sort((a,b)=>a.since-b.since)[0];
     const best=held??scores.reduce((a,b)=>b.confidence>a.confidence?b:a);
     const partial=best.since===null&&scores.some(score=>!score.available);
     return {detected:true,count:candidates.length,landmarks:selected.landmarks,size:selected.size,
       confidence:selected.confidence*(.75+.25*quality),gesture:{...best,id:this.generation,
-        available:!partial&&best.available,reason:partial?'한쪽 손 또는 귀가 가려져 자세 판정 보류':best.reason}};
+        available:!partial&&best.available,reason:partial?'한쪽 팔이 가려져 들어 올린 상태 확인 대기':best.reason}};
   }
-  updateHand(hand,index,at,aspect,scale,quality) {
-    const memory=this.handHistory[index];
-    const confidence=(hand?.confidence??0)*(.64+.36*quality);
-    if(!hand||quality<.13||confidence<.38){
-      this.handHistory[index]={};
-      return {available:false,confidence:0,since:null,reason:'손목·귀·팔꿈치 가시성 부족'};
+  updateArm(arm,index,at,aspect,scale,quality) {
+    let memory=this.armHistory[index];
+    const confidence=(arm?.confidence??0)*(.64+.36*quality);
+    if(!arm||quality<.13||confidence<.38){
+      if(at-(memory.lastSeen??-Infinity)>240)this.armHistory[index]={};
+      return {available:false,confidence:0,since:null,reason:'어깨와 팔 관절 가시성 부족'};
     }
-    if(hand.lower){memory.lowerAt=at;memory.startGap=hand.gap;}
-    if(!hand.near){
-      memory.since=null;memory.previous=null;memory.motion=0;
-      return {available:true,confidence,since:null,reason:'손이 귀에 닿는 통화 자세 대기'};
+    if(memory.source!==arm.source||at-(memory.lastSeen??-Infinity)>420){
+      memory={source:arm.source};
+      this.armHistory[index]=memory;
     }
-    if(memory.since==null&&at-(memory.lowerAt??-Infinity)<3100&&memory.startGap-hand.gap>.30)memory.since=at;
-    if(memory.previous)memory.motion=.65*memory.motion+.35*distance(hand.wrist,memory.previous,aspect)/scale;
-    memory.previous=hand.wrist;
-    if(memory.motion>.13){memory.since=null;memory.lowerAt=null;}
-    return {available:true,confidence,since:memory.since??null,
-      reason:memory.since!=null?'귀 옆 통화 자세 유지 중':'손을 내린 위치에서 귀까지 들어오는 동작 대기'};
+    memory.lastSeen=at;
+    const rise=memory.lower?memory.lower.depth-arm.depth:0;
+    const liftLimit=arm.source==='wrist' ? .88 : .69;
+    const fromLower=arm.depth<=liftLimit&&rise>=.27&&at-(memory.lower?.at??-Infinity)<3500;
+    const remainsLifted=memory.fromLower&&rise>=.18&&arm.depth<=liftLimit+.09;
+    if(!(arm.raised||fromLower||remainsLifted||(memory.since!=null&&arm.nearLimit))){
+      memory.since=null;memory.anchor=null;memory.previous=null;memory.fromLower=false;
+      if(!memory.lower||arm.depth>=memory.lower.depth-.025||at-memory.lower.at>3500)memory.lower={depth:arm.depth,at};
+      return {available:true,confidence,since:null,reason:'팔을 들어 올리는 동작 대기'};
+    }
+    memory.fromLower=fromLower||remainsLifted;
+    if(memory.since==null||distance(arm.point,memory.previous,aspect)>scale*.23||
+      distance(arm.point,memory.anchor,aspect)>scale*.34){
+      memory.since=at;memory.anchor=arm.point;
+    }
+    memory.previous=arm.point;
+    return {available:true,confidence,since:memory.since,reason:'팔을 들어 올린 상태 유지 중'};
   }
 }
 
 export class LiftDecision {
   constructor(){this.reset();}
   reset(){this.active=false;this.sawDown=false;this.pickup=null;this.confirmed=false;this.path='';this.checking='';}
-  update({at,active,phone,gesture,mode='auto',hold=650,present=true}) {
+  update({at,active,phone,gesture,mode='auto',hold=defaultArmHold,present=true}) {
     if(!active){this.reset();return {confirmed:false,path:'',reason:'전화벨 단계에서 자동 판정'};}
     if(!this.active){this.active=true;this.started=at;}
     if(this.confirmed)return {confirmed:true,path:this.path,reason:'수화기 확인 · 이번 통화 1회'};
@@ -234,31 +251,32 @@ export class LiftDecision {
       this.pickup=phone.since;this.sawDown=false;
     }
     const phoneHeld=phone.available&&phone.state==='up'&&this.pickup!==null;
-    const handAt=gesture.available&&gesture.since!==null&&gesture.since>=this.started-200?gesture.since:null;
-    const combine=phoneHeld&&handAt!==null&&handAt>=this.pickup-400&&handAt<=this.pickup+4800;
+    const armAt=gesture.available&&gesture.since!==null?Math.max(gesture.since,this.started):null;
+    const combine=phoneHeld&&armAt!==null&&armAt>=this.pickup-750&&armAt<=this.pickup+4800;
     const wait=reason=>{
       this.checking='';
       return {confirmed:false,path:'',reason};
     };
     const finish=(path,since,time,fallback=false)=> {
       if(this.checking!==path){this.checking=path;this.checkingAt=at;}
-      if(since===null||at-since<time||(fallback&&at-this.checkingAt<420))return {confirmed:false,path,reason:'동작 유지 시간 확인 중'};
+      const held=Math.max(0,Math.min(time,Math.round(at-since)));
+      if(at-since<time||(fallback&&at-this.checkingAt<420))return {confirmed:false,path,reason:`동작 유지 ${held} / ${time} ms`};
       this.confirmed=true;this.path=path;return {confirmed:true,path,reason:'수화기 확인 · 이번 통화 1회'};
     };
     if(!present)return wait('관객 확인 대기');
-    if(mode==='both'||(mode==='auto'&&phone.available&&gesture.available)){
-      if(combine)return finish('거치대 + 손과 귀',Math.max(this.pickup,handAt),hold);
+    if(mode==='both'){
+      if(combine)return finish('거치대 + 팔 들기',Math.max(this.pickup,armAt),hold);
       const reason=!phone.available?phone.reason:!gesture.available?gesture.reason:!phoneHeld?
-        '거치대에서 수화기를 드는 변화 대기':handAt===null?'수화기를 귀로 가져오는 동작 대기':'거치대 변화 뒤 손과 귀 동작 시간 초과';
+        '거치대에서 수화기를 드는 변화 대기':armAt===null?'팔을 들어 올리는 동작 대기':'거치대 변화와 팔 들기 시간 차가 큼';
       return wait(reason);
+    }
+    if(mode==='gesture'||(mode==='auto'&&gesture.available)){
+      if(armAt===null)return wait(gesture.reason);
+      return finish(combine&&mode==='auto'?'팔 들기 + 거치대':'팔 들기',armAt,hold);
     }
     if(mode==='roi'||(mode==='auto'&&phone.available)){
       if(!phoneHeld)return wait(phone.available?'내려놓음 확인 뒤 수화기 들기 대기':phone.reason);
-      return finish('거치대',this.pickup,mode==='auto'?Math.max(1300,hold*1.8):Math.max(850,hold),mode==='auto');
-    }
-    if(mode==='gesture'||(mode==='auto'&&gesture.available)){
-      if(handAt===null)return wait(gesture.reason);
-      return finish('손과 귀',handAt,mode==='auto'?Math.max(1450,hold*2):Math.max(1000,hold*1.45),mode==='auto');
+      return finish('거치대',this.pickup,mode==='auto'?Math.max(1300,hold+300):Math.max(850,hold),mode==='auto');
     }
     return wait('카메라 증거 부족 · 거치대 보정과 자세 표시 확인');
   }

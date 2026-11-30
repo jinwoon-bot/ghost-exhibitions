@@ -57,11 +57,12 @@ canvas.prev{width:100%;background:#111;border:1px solid #333;display:block;margi
   <label>감지 방식 <select id="liftMode">
     <option value="auto">자동</option>
     <option value="roi">전화기 영역만</option>
-    <option value="gesture">손과 귀 자세만</option>
+    <option value="gesture">팔 들기만</option>
     <option value="both">두 조건 결합</option>
   </select></label>
-  <label>귀-손 거리(클수록 쉽게 인식) <input type="range" id="earDist" min="0.3" max="1.5" step="0.05"></label>
+  <label>팔 들기 민감도 <input type="range" id="armSensitivity" min="0.3" max="1.5" step="0.05"></label>
   <label>동작 유지 (밀리초) <input type="range" id="holdMs" min="350" max="2000" step="50"><output id="holdValue"></output></label>
+  <div class="hint">전화벨이 울릴 때 팔을 들어 그대로 유지하세요.</div>
   <label>후크 스위치(가장 확실) <select id="hook">
     <option value="off">사용 안 함</option>
     <option value="down">누르고 있음 = 내려놓음 (보통)</option>
@@ -112,8 +113,8 @@ canvas.prev{width:100%;background:#111;border:1px solid #333;display:block;margi
 
 <script type="module">
 import {AudioOutput,VoiceGraph} from './audio-routing.mjs';
-import {liftModes,normalizeProfile,normalizeRoi} from './detection.mjs';
-import {Sensors} from './sensors.mjs';
+import {defaultArmHold,liftModes,normalizeProfile,normalizeRoi} from './detection.mjs?v=arm-hold';
+import {Sensors} from './sensors.mjs?v=arm-hold';
 
 const $ = s => document.querySelector(s);
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -121,21 +122,25 @@ const lerp = (a, b, t) => a + (b - a) * t;
 
 /* ================= settings ================= */
 const DEF = { personCam:'', phoneCam:'', screenSink:'', phoneSink:'', voiceBoth:false, ringOut:'speaker', ringTimeout:40, weirdSec:1.8, offSec:6, endAt:7.3, hook:'off',
-  liftMode:'auto', cameraMode:'one', holdMs:650, earDist:1, liftThr:12, roi:{x:.4,y:.4,w:.2,h:.2}, phoneProfile:null, ringVol:3, voiceVol:2, weirdVol:1.5, ambVol:.5, bgmVol:1,
+  liftMode:'auto', cameraMode:'one', holdMs:defaultArmHold, armSensitivity:1, liftThr:12, roi:{x:.4,y:.4,w:.2,h:.2}, phoneProfile:null, ringVol:3, voiceVol:2, weirdVol:1.5, ambVol:.5, bgmVol:1,
   minSize:.25, noiseAmt:1.4 };
 let S = structuredClone(DEF);
 const settingsKey='jangsanGhost6';
 let storageWarning='';
 try {
   const saved=localStorage.getItem(settingsKey), old=JSON.parse(localStorage.getItem('jangsanGhost5')||'{}');
-  Object.assign(S,saved?JSON.parse(saved):{...old,cameraMode:old.phoneCam&&old.phoneCam!==old.personCam?'two':'one',
-    liftMode:['roi','gesture'].includes(old.liftMode)?old.liftMode:'auto'});
+  const profile=saved?JSON.parse(saved):{...old,cameraMode:old.phoneCam&&old.phoneCam!==old.personCam?'two':'one',
+    liftMode:['roi','gesture'].includes(old.liftMode)?old.liftMode:'auto'};
+  Object.assign(S,profile);
+  if(!Number.isFinite(profile?.armSensitivity)&&S.holdMs===650)S.holdMs=defaultArmHold;
+  delete S.earDist;
 } catch (e) { storageWarning='저장된 설정을 읽을 수 없습니다'; }
 S.roi=normalizeRoi(S.roi);
 S.phoneProfile=normalizeProfile(S.phoneProfile);
 if(!Object.hasOwn(liftModes,S.liftMode))S.liftMode='auto';
 S.cameraMode=S.cameraMode==='two'?'two':'one';
-S.holdMs=Number.isFinite(S.holdMs)?clamp(S.holdMs,350,2000):650;
+S.holdMs=Number.isFinite(S.holdMs)?clamp(S.holdMs,350,2000):defaultArmHold;
+S.armSensitivity=Number.isFinite(S.armSensitivity)?clamp(S.armSensitivity,.3,1.5):1;
 const save = () => {
   try { localStorage.setItem(settingsKey, JSON.stringify(S)); storageWarning=''; }
   catch (e) { storageWarning='브라우저가 설정 저장을 차단했습니다 · 보정을 내보내세요'; }
@@ -405,7 +410,7 @@ async function initPose() {
       }
     }
     throw new Error('pose unavailable');
-  } catch (e) { sensors.pose = null; sensors.poseMessage = 'MediaPipe 로드 실패 · 관객 및 손과 귀 인식 보류'; }
+  } catch (e) { sensors.pose = null; sensors.poseMessage = 'MediaPipe 로드 실패 · 관객 및 팔 들기 인식 보류'; }
 }
 let keyLift=false,sensorTest=false,sensorError='';
 let hookKey = false, hookPad = false, hookSeen = false;
@@ -733,9 +738,9 @@ function bind(id) { const el = $('#' + id); if (el.type === 'checkbox') { el.che
   else { el.value = S[id]; el.oninput = el.onchange = () => { S[id] = el.tagName === 'SELECT' ? el.value : +el.value; save();
     if(id==='voiceVol'){if(finalG)finalG.gain.value=voiceFallback?0:S.voiceVol;else if(VID.final)VID.final.volume=Math.min(1,S.voiceVol);if(voiceFallback)voiceFallback.volume=Math.min(1,S.voiceVol);}
     if(id==='bgmVol'&&bgmG)bgmG.gain.value=S.bgmVol;
-    if(['liftMode','holdMs','earDist','liftThr'].includes(id))sensors.decision.reset();
+    if(['liftMode','holdMs','armSensitivity','liftThr'].includes(id))sensors.decision.reset();
   }; } }
-['minSize', 'liftThr', 'earDist', 'holdMs', 'ringTimeout', 'weirdSec', 'offSec', 'endAt', 'noiseAmt', 'ringVol', 'voiceVol', 'weirdVol', 'ambVol', 'bgmVol', 'voiceBoth', 'liftMode', 'ringOut', 'hook'].forEach(bind);
+['minSize', 'liftThr', 'armSensitivity', 'holdMs', 'ringTimeout', 'weirdSec', 'offSec', 'endAt', 'noiseAmt', 'ringVol', 'voiceVol', 'weirdVol', 'ambVol', 'bgmVol', 'voiceBoth', 'liftMode', 'ringOut', 'hook'].forEach(bind);
 $('#cameraMode').value=S.cameraMode;
 $('#cameraMode').onchange=e=>{S.cameraMode=e.target.value;save();void setupCams();};
 $('#reconnectCameras').onclick=()=>void setupCams();
@@ -814,13 +819,13 @@ function voiceStatus(){
 }
 function drawPanel() {
   if (!panel.classList.contains('on')) return;
-  const now=performance.now(),person=sensors.person,phone=sensors.phone,hand=person.gesture,light=sensors.lighting??{};
+  const now=performance.now(),person=sensors.person,phone=sensors.phone,arm=person.gesture,light=sensors.lighting??{};
   pc2.clearRect(0,0,320,240);rc2.clearRect(0,0,320,240);
   if (light.person&&vPerson.readyState >= 2) {
     pc2.drawImage(vPerson, 0, 0, 320, 240);
     person.landmarks?.forEach((q,i)=>{
       if((q.visibility??1)<.40)return;
-      pc2.fillStyle=[7,8].includes(i)?'#ff0':[15,16,19,20].includes(i)?(hand.since!==null?'#f55':'#0ff'):'#4f9';
+      pc2.fillStyle=[11,12,13,14,15,16].includes(i)?(arm.since!==null?'#f55':'#0ff'):'#4f9';
       pc2.fillRect(q.x*320-2,q.y*240-2,4,4);
     });
   }
@@ -841,7 +846,7 @@ function drawPanel() {
 ${sensors.poseMessage}
 거치대 ${phone.state==='up'?'들림':phone.state==='down'?'놓임':'미확정'} · 변화 ${phone.change.toFixed(0)}% · 신뢰도 ${percent(phone.confidence)}
 ${lightLabel(light.roi)} · ${phone.reason}
-손과 귀 신뢰도 ${percent(hand.confidence)} · ${hand.reason}
+팔 들기 신뢰도 ${percent(arm.confidence)} · ${arm.reason}
 판정 ${liftModes[S.liftMode]} · ${lifted()?'들림 확인':'대기'}${sensors.result.path?' · '+sensors.result.path:''}
 ${reason}
 전화벨 ${ringing?'재생 중 · '+(ringClip?'파일':'내장'):'정지'} · 목소리 ${voiceStatus()}
@@ -867,7 +872,13 @@ function frame(now) {
   if(now-lastDet>80){
     lastDet=now;
     try{
-      if(sensorTest&&sensors.result.confirmed&&sensors.phone.state==='down'&&sensors.person.gesture.since===null)sensors.decision.reset();
+      if(sensorTest&&sensors.result.confirmed){
+        const arm=sensors.person.gesture;
+        const released=sensors.result.path.startsWith('팔 들기')
+          ? arm.available&&arm.since===null
+          : sensors.phone.state==='down'&&arm.since===null;
+        if(released)sensors.decision.reset();
+      }
       const scanPose=sensorTest||!['weird','final','off','dark'].includes(state);
       sensors.tick(now,{active:!drag&&(sensorTest||state==='ring'),locked:state==='ring',present:sensorTest||present,scanPose});
       sensorError='';
