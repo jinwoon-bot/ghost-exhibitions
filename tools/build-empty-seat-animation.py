@@ -256,27 +256,36 @@ def build_motion(actor, ffmpeg, inputs, output):
 
 
 def breath_frames(actor):
-    return 142 if actor == "mongdal" else 121
+    return 89 if actor == "mongdal" else 101
+
+
+def breath_envelope(position, delay=0):
+    elapsed=min(1,max(0,(position-delay)/(1-delay)))
+    # A short inhale, followed by a longer release.
+    span=elapsed/.36 if elapsed<.36 else (1-elapsed)/.64
+    return float(smooth(span))
 
 
 def breathing(actor, pose):
     count=breath_frames(actor)
-    axis=.54 if actor=="mongdal" else .46
-    front=np.exp(-((Xn-axis)/.19)**2-((Yn-.34)/.13)**2)
-    left=np.exp(-((Xn-axis+.125)/.088)**2-((Yn-.48)/.17)**2)
-    right=np.exp(-((Xn-axis-.13)/.088)**2-((Yn-.50)/.17)**2)
-    fabric_band=smooth((Yn-.31)/.12)
-    grounded=smooth((Yn-.218)/.095)*(1-smooth((Yn-.60)/.14))
+    axis=.56 if actor=="mongdal" else .445
+    chest=np.exp(-((Xn-axis)/.18)**2-((Yn-.36)/.13)**2)
+    shoulders=np.exp(-((Yn-.323)/.076)**2)*(
+        np.exp(-((Xn-axis+.107)/.064)**2)+np.exp(-((Xn-axis-.104)/.068)**2))
+    left_sleeve=np.exp(-((Xn-axis+.158)/.070)**2-((Yn-.47)/.145)**2)
+    right_sleeve=np.exp(-((Xn-axis-.139)/.071)**2-((Yn-.505)/.152)**2)
+    # Keep the downward gaze, hands around the prop and planted feet stable.
+    upper=smooth((Yn-.258)/.083)*(1-smooth((Yn-.555)/.14))
+    cloth=smooth((Yn-.342)/.108)*(1-smooth((Yn-.62)/.12))
+    grip=np.exp(-((Xn-axis)/.135)**2-((Yn-.49)/.081)**2)
+    upper=upper*(1-.74*grip)
     for index in range(count):
         position=index/(count-1)
-        # The inhale is a little shorter than the settling exhale.
-        cycle=(position/.41 if position<.41 else (1-position)/.59)
-        lift=float(smooth(cycle))
-        phase=math.tau*position
-        cloth_a=lift*math.sin(phase-.48)
-        cloth_b=lift*math.sin(phase-.98)
-        dx=grounded*(-28*(Xn-axis)*front*lift+fabric_band*(3.0*left*cloth_a-3.25*right*cloth_b))
-        dy=grounded*(4.2*front*lift+fabric_band*(1.1*left*cloth_a+1.6*right*cloth_b))
+        inhale=breath_envelope(position)
+        fabric_left=breath_envelope(position,.075)*left_sleeve
+        fabric_right=breath_envelope(position,.12)*right_sleeve
+        dx=-47*(Xn-axis)*chest*upper*inhale+cloth*(6.0*fabric_left-5.6*fabric_right)
+        dy=(8.0*chest+4.8*shoulders)*upper*inhale+cloth*(3.0*fabric_left+3.3*fabric_right)
         yield black_plate(remap(pose,dx,dy))
 
 
