@@ -125,13 +125,42 @@ const A = { img:{}, snd:{} };
 /* 몽달귀신(신랑)·손각시(신부) 영상 — 투명 배경 WebM. 처음엔 한삼·두루마리로 얼굴을 가리고, '하나'에서 내리며 얼굴을 드러냄 */
 const VID = {}, VID_SRC = { groom:"assets/mongdal_reveal.webm", bride:"assets/songaksi_reveal.webm" };
 const HOLD_T = 0.12, REVEAL_FROM = 0.35, REVEAL_RATE = 2.4;
+const PHOTO_FRAME_T = 2.5, presentedFrame = new WeakMap(), photoFrames = new Map();
+function preparePhotoFrame(kind, src){
+  const sample=document.createElement("video");
+  sample.dataset.photoFrame="true"; sample.muted=true; sample.playsInline=true; sample.preload="auto";
+  const capture=()=>{
+    if(sample.seeking || sample.readyState<2 || Math.abs(sample.currentTime-PHOTO_FRAME_T)>.05) return;
+    const still=document.createElement("canvas"); still.width=sample.videoWidth; still.height=sample.videoHeight;
+    still.getContext("2d").drawImage(sample,0,0);
+    photoFrames.set(kind,still);
+    sample.removeEventListener("loadeddata",capture);
+    sample.removeEventListener("seeked",capture);
+    sample.removeAttribute("src"); sample.load();
+  };
+  sample.addEventListener("loadedmetadata",()=>{ sample.currentTime=PHOTO_FRAME_T; },{once:true});
+  sample.addEventListener("loadeddata",capture);
+  sample.addEventListener("seeked",capture);
+  sample.src=src; sample.load();
+}
 Object.entries(VID_SRC).forEach(([k,src])=>{
   const v=document.createElement("video"); v.muted=true; v.playsInline=true; v.preload="auto"; v.loop=false;
-  v.addEventListener("loadeddata", ()=>{ VID[k]=v; try{ v.currentTime=HOLD_T; }catch(e){} }, {once:true});
+  v.addEventListener("loadeddata", ()=>{ VID[k]=v; try{ v.currentTime=HOLD_T; }catch(e){} preparePhotoFrame(k,src); }, {once:true});
+  if(v.requestVideoFrameCallback){
+    const onFrame=(_, frame)=>{
+      presentedFrame.set(v,frame.mediaTime);
+      v.requestVideoFrameCallback(onFrame);
+    };
+    v.requestVideoFrameCallback(onFrame);
+  }
   v.src=src; v.load();
 });
 function vidHold(){ Object.values(VID).forEach(v=>{ try{ v.pause(); v.playbackRate=1; v.currentTime=HOLD_T; }catch(e){} }); }
-function vidReveal(){ Object.values(VID).forEach(v=>{ try{ v.currentTime=REVEAL_FROM; v.playbackRate=REVEAL_RATE; v.play().catch(()=>{}); }catch(e){} }); }
+function vidReveal(){ Object.values(VID).forEach(v=>{ try{ presentedFrame.delete(v); v.currentTime=REVEAL_FROM; v.playbackRate=REVEAL_RATE; v.play().catch(()=>{}); }catch(e){} }); }
+function hasRevealFrame(v){
+  const time=v.requestVideoFrameCallback ? presentedFrame.get(v) : v.currentTime;
+  return !v.seeking&&v.readyState>=2&&time>=PHOTO_FRAME_T;
+}
 ["wedding","scare","shutter","v_start","v3","v2","v1"].forEach(k=>{
   const a = new Audio(); a.preload="auto";
   a.addEventListener("canplaythrough", ()=>{ A.snd[k]=a; }, {once:true});
@@ -375,7 +404,7 @@ function update(now,dt){
   } else if(state===S.SEQ){
     while(cueIdx<CUES.length && t>=(CUES[cueIdx].k?T[CUES[cueIdx].k]:0)){
       // 촬영은 귀신 얼굴이 완전히 드러난 뒤에 (영상이 늦으면 최대 1.2초 대기)
-      if(CUES[cueIdx].k==="shot" && VID.groom && VID.groom.currentTime<2.5 && t<T.shot+1.2) break;
+      if(CUES[cueIdx].k==="shot" && t<T.shot+1.2 && Object.values(VID).some(v=>!hasRevealFrame(v))) break;
       CUES[cueIdx].f(now); cueIdx++; }
   } else if(state===S.SHOW){
     if(t>=CFG.show){ empty=0; setState(S.COOL,now); }
@@ -464,12 +493,14 @@ function brideShape(g,ghost,t){
       g.quadraticCurveTo(s*(0.25+Math.sin(t*3)*0.02),0.8,s*0.235,0.97); g.lineTo(s*0.185,0.97); g.quadraticCurveTo(s*0.19,0.8,s*0.17,0.58); g.fill(); });
   }
 }
-function drawFig(kind,x,top,h,ghost,alpha,now,flick){
+function drawFig(kind,x,top,h,ghost,alpha,now,flick,steady){
   const t=now/1000; ctx.save(); ctx.globalAlpha=alpha;
   if(ghost && flick){ x+=(Math.random()-0.5)*h*0.008; top+=(Math.random()-0.5)*h*0.004; }
   const vid=VID[kind];
   const im=A.img[ghost?kind+"_ghost":kind];
   if(vid){
+    // 셔터 대기 상한까지 디코딩이 늦을 때만, 같은 WebM에서 미리 읽은 공개 프레임을 촬영에 사용한다.
+    const still=ghost && steady && !hasRevealFrame(vid) ? photoFrames.get(kind) : null;
     // 디코딩이 잠깐 늦어도 마지막 프레임을 유지(캐시)
     if(!vid._c){ vid._c=document.createElement("canvas"); vid._c.width=400; vid._c.height=720; vid._cx=vid._c.getContext("2d"); vid._ok=false; }
     if(vid.readyState>=2){ vid._cx.clearRect(0,0,400,720); vid._cx.drawImage(vid,0,0,400,720); vid._ok=true; }
@@ -477,7 +508,7 @@ function drawFig(kind,x,top,h,ghost,alpha,now,flick){
     const dh=h*720/690, dw=dh*400/720, br=ghost?1:1+Math.sin(t*1.2+(kind==="bride"?1.3:0))*0.002;
     ctx.translate(x, top+h); ctx.scale(1,br);
     if(ghost && flick) ctx.globalAlpha=alpha*(0.45+Math.random()*0.55);
-    if(vid._ok) ctx.drawImage(vid._c,-dw/2,-h-dh*6/720,dw,dh);
+    if(still||vid._ok) ctx.drawImage(still||vid._c,-dw/2,-h-dh*6/720,dw,dh);
   }
   else if(im){ const w=h*im.width/im.height; ctx.drawImage(im,x-w/2,top,w,h); }
   else { ctx.translate(x,top); ctx.scale(h,h); (kind==="groom"?groomShape:brideShape)(ctx,ghost,t); }
@@ -512,8 +543,8 @@ function drawCharacters(now,t,ghost,steady){
   }
   if(alpha<=0) return;
   const flick = ghost && !steady && (now-ghostT)/1000<0.35;
-  drawFig("groom",xL,top+bob,h,isGhost,alpha,now,flick);
-  drawFig("bride",xR,top-bob,h,isGhost,alpha,now,flick);
+  drawFig("groom",xL,top+bob,h,isGhost,alpha,now,flick,steady);
+  drawFig("bride",xR,top-bob,h,isGhost,alpha,now,flick,steady);
 }
 function glitch(n){
   for(let i=0;i<n;i++){ const y=Math.random()*H, hh=4+Math.random()*36, off=(Math.random()-0.5)*70;
