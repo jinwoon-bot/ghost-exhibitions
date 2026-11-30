@@ -453,18 +453,22 @@ function renderTape(t, now) {
 /* ================= tape grading ================= */
 const LUT = new Float32Array(256), GR = new Float32Array(65536); for (let i = 0; i < GR.length; i++) GR[i] = Math.random() - .5;
 let gradeOK = true;
-function grade(exposure, grain, fade, neg = false) {
-  for (let i = 0; i < 256; i++) { let v = clamp((i/255 - .07) / .68); v = Math.pow(v, 1.2); LUT[i] = clamp(v + exposure*(1 - v*.4)); }
+const OPENING_SHADOW_LIFT = .18;
+function grade(exposure, grain, fade, shadowLift = 0) {
+  for (let i = 0; i < 256; i++) {
+    let v = Math.pow(clamp((i/255 - .07) / .68), 1.2);
+    if (shadowLift) v += shadowLift * Math.sqrt(v) * (1 - v);
+    LUT[i] = clamp(v + exposure * (1 - v*.4));
+  }
   let id; try { id = tc.getImageData(0, 0, TW, TH); } catch (e) { gradeOK = false; return; }
   const d = id.data, o = (Math.random()*60000) | 0;
   for (let i = 0, j = 0; i < d.length; i += 4, j++) {
     let v = LUT[(d[i]*77 + d[i+1]*150 + d[i+2]*29) >> 8] + GR[(o + j*7) & 65535]*grain;
-    if (neg) v = v > .42 ? .05 : .82;
     v = clamp(v*fade)*255; d[i] = v*.84; d[i+1] = v*.92; d[i+2] = v;
   }
   tc.putImageData(id, 0, 0);
 }
-const cssGrade = (exposure, fade) => `grayscale(1) sepia(.25) hue-rotate(175deg) contrast(1.55) brightness(${(.85 + exposure*1.6)*fade})`;
+const cssGrade = (exposure, fade, shadowLift = 0) => `grayscale(1) sepia(.25) hue-rotate(175deg) contrast(1.55) brightness(${(.85 + exposure*1.6 + shadowLift*.6)*fade})`;
 
 /* ================= composite ================= */
 const CH = { cv: document.createElement('canvas') }; CH.cv.width = TW; CH.cv.height = TH; CH.ctx = CH.cv.getContext('2d');
@@ -483,7 +487,7 @@ function composite(n, exposure, fade, sy = 1, fx = {}) {
   const jy = Math.random() < n*.3 ? (Math.random() - .5)*H*.015 : 0;
   const s = Math.max(W/TW, H/TH), dw = TW*s, dh = TH*s*sy, dx = (W - dw)/2, dy = (H - dh)/2 + jy*sy;
   g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.imageSmoothingEnabled = true;
-  const cg = gradeOK ? '' : cssGrade(exposure, fade) + ' ';
+  const cg = gradeOK ? '' : cssGrade(exposure, fade, fx.shadowLift) + ' ';
   const roll = fx.roll || 0, seam = H*.05;
   const put = (img, ox = 0) => { if (!roll) { g.drawImage(img, dx + ox, dy, dw, dh); return; }
     const ry = dy + roll*(dh + seam); g.drawImage(img, dx + ox, ry, dw, dh); g.drawImage(img, dx + ox, ry - dh - seam, dw, dh); };
@@ -614,8 +618,9 @@ function frame(now) {
     const echo = renderTape(t, now);
     const exposure = (echo ? .42 : 0) + (state === 'weird' && Math.random() < .3 ? .5 : 0) + (state === 'final' && since() < .15 ? .6 : 0);
     const fade = state === 'retreat' ? 1 - clamp(since()/2) : 1;
-    if (gradeOK) grade(exposure, (.16 + n*.34) * Math.max(.3, S.noiseAmt/1.4), fade);
-    composite(n, exposure, fade);
+    const shadowLift = state === 'idle' || state === 'approach' ? OPENING_SHADOW_LIFT : 0;
+    if (gradeOK) grade(exposure, (.16 + n*.34) * Math.max(.3, S.noiseAmt/1.4), fade, shadowLift);
+    composite(n, exposure, fade, 1, { shadowLift });
   }
   if (ambG) { const ct = screenCtx.currentTime, on = !['off', 'dark'].includes(state);
     ambG.gain.setTargetAtTime(on ? S.ambVol*n*.35 : 0, ct, on ? .08 : .6); droneG.gain.setTargetAtTime(on ? S.ambVol*(.02 + dispP*.12) : 0, ct, .4); }
