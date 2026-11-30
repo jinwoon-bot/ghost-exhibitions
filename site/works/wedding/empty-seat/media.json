@@ -1,34 +1,36 @@
 {
+  "take": "center-gaze",
+  "fps": 60,
   "clips": {
-    "songaksi_reveal": {
-      "durationMs": 7917,
-      "source": "Bride_lowering_cloth_on_face_af8e31f4.mp4",
-      "edit": "center crop, mute"
-    },
     "mongdal_reveal": {
-      "durationMs": 7917,
-      "source": "mongdal_reveal.mp4",
-      "edit": "center crop, mute"
+      "durationMs": 3650
     },
-    "songaksi_lean": {
-      "durationMs": 7917,
-      "source": "songaksi_lean.mp4",
-      "edit": "center crop, mute"
+    "mongdal_gaze": {
+      "durationMs": 1100
     },
     "mongdal_lean": {
-      "durationMs": 7917,
-      "source": "mongdal_lean.mp4",
-      "edit": "center crop, mute"
+      "durationMs": 2350
     },
-    "songaksi_breath_loop": {
-      "durationMs": 6000,
-      "source": "songaksi_breath_loop.mp4",
-      "edit": "first 36 source frames, torso motion blended into matching lean end, eased return cycle, mute"
+    "mongdal_inspect": {
+      "durationMs": 1350
     },
     "mongdal_breath_loop": {
-      "durationMs": 7000,
-      "source": "mongdal_breath_loop.mp4",
-      "edit": "first 29 source frames, torso motion blended into matching lean end, eased return cycle, mute"
+      "durationMs": 3667
+    },
+    "songaksi_reveal": {
+      "durationMs": 3650
+    },
+    "songaksi_gaze": {
+      "durationMs": 1100
+    },
+    "songaksi_lean": {
+      "durationMs": 2350
+    },
+    "songaksi_inspect": {
+      "durationMs": 1350
+    },
+    "songaksi_breath_loop": {
+      "durationMs": 4167
     }
   }
 }

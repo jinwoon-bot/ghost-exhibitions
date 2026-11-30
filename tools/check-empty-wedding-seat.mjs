@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {readFileSync} from 'node:fs';
 import {Sequence,actorForView,actorFrame,calibrationKey,figureGeometry,normalizeSettings,readMedia,seatedWaitMs,validSnapshot} from '../site/works/wedding/empty-seat/core.mjs';
 import {Occupancy, poseVote} from '../site/works/wedding/empty-seat/occupancy.mjs';
 import {analyzePoses} from '../site/works/wedding/empty-seat/pose.mjs';
 import {SeatCalibration} from '../site/works/wedding/empty-seat/calibration.mjs';
 import {buildSeatReference,matchesCamera,seatedSample} from '../site/works/wedding/empty-seat/seat-reference.mjs';
 import {motionTiming,normalizeTiming,rehearsalFrame,rehearsalTimeline,timingDefaults} from '../site/works/wedding/empty-seat/timeline.mjs';
+import review from '../site/works/wedding/empty-seat/animation-review/review-sequence.js';
 
 const media = readMedia();
 const advance = (sequence, phase) => {
@@ -31,7 +33,7 @@ test('exact 2-second threshold, staggered fade, full repeat and indefinite hold'
   assert.equal(sequence.state.phase, 'holding');
   assert.notEqual(actorFrame('mongdal', sequence.state, t, media).rate, actorFrame('songaksi', sequence.state, t, media).rate);
   const finish = t + 86_403_000;
-  sequence.leave(finish - 1400);
+  sequence.leave(finish - timingDefaults.exit);
   sequence.tick(finish, media);
   assert.equal(sequence.state.phase, 'idle');
   assert.equal(sequence.seat(finish + 999), false);
@@ -89,6 +91,78 @@ test('holding and late output use the decoded lean endpoint as the fallback pose
   assert.equal(frame.anchor,'lean');
   assert.equal(frame.kind,'breath_loop');
   assert.equal(frame.alpha,1);
+});
+
+const finalManifest=JSON.parse(readFileSync(new URL('../site/works/wedding/empty-seat/media.json',import.meta.url),'utf8'));
+const finalMedia=readMedia(finalManifest);
+
+test('the exhibition loads all approved motion and anchors, and preflight can detect a missing new phase',()=>{
+  assert.equal(finalMedia.finalMotion,true);
+  assert.equal(finalMedia.complete,true);
+  assert.deepEqual(finalMedia.kinds,['reveal','gaze','lean','inspect','breath_loop']);
+  assert.equal(finalMedia.clips.mongdal.reveal.frameRate,60);
+  assert.match(finalMedia.clips.songaksi.breath_loop.url,/assets\/final-motion\/songaksi_breath_loop\.mp4$/);
+  assert.match(finalMedia.anchors.mongdal.inspect,/mongdal_inspect\.png$/);
+  const {songaksi_inspect,...otherClips}=finalManifest.clips;
+  assert.equal(readMedia({...finalManifest,clips:otherClips}).complete,false);
+});
+
+test('the two live actors match the approved preview timing across the complete motion',()=>{
+  const sequence=new Sequence();
+  const start=1000;
+  sequence.seat(start);
+  const kinds={reveal:'reveal',gaze:'gaze',lean:'lean',inspect:'inspect',hold:'breath_loop'};
+  for(let time=0;time<=16000;time+=19){
+    sequence.tick(start+time,finalMedia);
+    for(const actor of ['mongdal','songaksi']){
+      const expected=review.frameAt(time/1000,review.defaults,actor);
+      const frame=actorFrame(actor,sequence.state,start+time,finalMedia,sequence.timing);
+      assert.ok(Math.abs(frame.alpha-expected.opacity)<.001);
+      assert.equal(frame.kind,kinds[expected.phase]);
+      if(frame.kind){
+        assert.ok(Math.abs(frame.elapsed-expected.seconds*1000)<1);
+        assert.equal(frame.rate,1);
+      }
+      if(expected.phase==='front')assert.equal(frame.anchor,'front');
+    }
+  }
+  sequence.tick(start+120_000,finalMedia);
+  assert.equal(sequence.state.phase,'holding');
+  assert.notEqual(finalMedia.clips.mongdal.breath_loop.duration,finalMedia.clips.songaksi.breath_loop.duration);
+});
+
+test('departure fades the current projected frame, preserves the hidden actor and continues an active breath',()=>{
+  const sample=(departMs)=>{
+    const sequence=new Sequence();
+    sequence.seat(1000);
+    const at=1000+departMs;
+    sequence.tick(at,finalMedia);
+    const initial=actorFrame('mongdal',sequence.state,at,finalMedia,sequence.timing);
+    sequence.leave(at);
+    const frame=actorFrame('mongdal',sequence.state,at+400,finalMedia,sequence.timing);
+    return {sequence,frame,initial,at};
+  };
+  const entrance=sample(2120);
+  assert.ok(entrance.frame.alpha>0&&entrance.frame.alpha<entrance.initial.alpha);
+  assert.equal(actorFrame('songaksi',entrance.sequence.state,entrance.at+400,finalMedia).alpha,0);
+  const turn=sample(11800);
+  assert.equal(turn.frame.kind,'inspect');
+  assert.equal(turn.frame.elapsed,turn.initial.elapsed);
+  assert.equal(turn.frame.hold,true);
+  const breath=sample(14500);
+  assert.equal(breath.frame.kind,'breath_loop');
+  assert.equal(breath.frame.elapsed,breath.initial.elapsed+400);
+  assert.equal(breath.frame.hold,false);
+  breath.sequence.tick(breath.at+timingDefaults.exit,finalMedia);
+  assert.equal(breath.sequence.state.phase,'idle');
+});
+
+test('existing default timing migrates to the approved cut and custom timing survives',()=>{
+  const previous={appear:2200,reveal:7917,revealOffset:350,gaze:2200,lean:7917,exit:1400,breathLevel:85};
+  assert.equal(normalizeTiming(previous).appear,1650);
+  assert.equal(normalizeTiming(previous).breathLevel,85);
+  assert.equal(normalizeTiming({...previous,lean:5500}).lean,5500);
+  assert.equal(normalizeTiming({...previous,lean:5500}).appear,2200);
 });
 
 test('bounds and portable settings exclude trial camera IDs and images', () => {

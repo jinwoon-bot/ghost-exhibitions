@@ -195,18 +195,44 @@ def preview(ffmpeg, output, name, motions, timing):
                            for index,(key,duration) in enumerate(chart)] for who,chart in charts.items()}}
 
 
+def projection_clips(ffmpeg, directory, output, timing, frame_counts):
+    """Bake the approved 60 fps motion into separate projectable plates."""
+    entries={}
+    for actor in ACTORS:
+        plates=load_motion(ffmpeg,directory,actor,frame_counts[actor])
+        for phase,plate in plates.items():
+            duration=(len(plate)-1)/SOURCE_FPS if phase=="hold" else timing[phase]
+            count=round(duration*OUTPUT_FPS)
+            key=f"{actor}_{'breath_loop' if phase=='hold' else phase}"
+            if phase=="hold":
+                frames=(plate.sample(i*SOURCE_FPS/OUTPUT_FPS,optical=False) for i in range(count))
+            else:
+                frames=(plate.sample(source_position(phase,i/count,duration,plate)) for i in range(count))
+            encode(ffmpeg,(cv2.resize(frame,(720,720),interpolation=cv2.INTER_CUBIC) for frame in frames),
+                   output/f"{key}.mp4",frame_rate=OUTPUT_FPS,quality=16)
+            entries[key]={"durationMs":round(1000*count/OUTPUT_FPS)}
+            print(f"{key}: {count} projection frames",flush=True)
+    return {"take":"center-gaze","fps":OUTPUT_FPS,"clips":entries}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ffmpeg",required=True)
     parser.add_argument("--motion",type=Path,required=True)
     parser.add_argument("--review-sequence",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)
-    parser.add_argument("--combined-only",action="store_true")
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument("--combined-only",action="store_true")
+    mode.add_argument("--projection-clips",action="store_true")
     args=parser.parse_args()
     args.output.mkdir(parents=True,exist_ok=True)
     timing = json.loads(subprocess.check_output(["node","-e","console.log(JSON.stringify(require(process.argv[1]).defaults))",
                                                  str(args.review_sequence.resolve())]))
     frame_counts = json.loads((args.motion/"motion.json").read_text())
+    if args.projection_clips:
+        manifest=projection_clips(args.ffmpeg,args.motion,args.output,timing,frame_counts)
+        (args.output/"media.json").write_text(json.dumps(manifest,indent=2)+"\n")
+        return
     results={}
     if not args.combined_only:
         for actor in ACTORS:

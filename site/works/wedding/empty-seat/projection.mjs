@@ -1,4 +1,4 @@
-import {actorForView,actorFrame,actors,clipKinds,clamp,figureGeometry,heartbeatMs,normalizeSettings,now,snapshotKey,validSnapshot,visiblePhase} from './core.mjs';
+import {actorForView,actorFrame,actors,clamp,figureGeometry,heartbeatMs,normalizeSettings,now,snapshotKey,validSnapshot,visiblePhase} from './core.mjs';
 import {normalizeTiming} from './timeline.mjs';
 import {mediaError} from './media-check.mjs';
 
@@ -22,21 +22,28 @@ class Figure {
     this.root.className = 'figure';
     this.root.dataset.actor=actor;
     this.stills = new Map();
-    for (const still of ['covered', actor === 'mongdal' ? 'scroll_lowered' : 'gaze', actor === 'mongdal' ? 'lean_with_scroll' : 'lean']) {
+    this.anchors = new Map();
+    const addImage = src => {
       const element = new Image();
       element.className = 'projected-media';
-      element.src = `assets/stills/${actor}_${still}.png`;
-      this.stills.set(`${actor}_${still}`, element);
+      element.src=src;
       this.root.append(element);
+      return element;
+    };
+    if(media.finalMotion){
+      for(const [pose,src] of Object.entries(media.anchors[actor])){
+        const image=addImage(src);
+        this.anchors.set(pose,image);
+        this.stills.set(pose,image);
+      }
+    }else{
+      for(const pose of ['covered',actor==='mongdal'?'scroll_lowered':'gaze',actor==='mongdal'?'lean_with_scroll':'lean']){
+        const name=`${actor}_${pose}`;
+        this.stills.set(name,addImage(`assets/stills/${name}.png`));
+      }
+      for(const pose of ['covered','gaze','lean'])this.anchors.set(pose,addImage(`assets/anchors/${actor}_${pose}.png`));
     }
-    this.anchors = new Map();
-    for (const pose of ['covered','gaze','lean']) {
-      const element = new Image();
-      element.className='projected-media';
-      element.src=`assets/anchors/${actor}_${pose}.png`;
-      this.anchors.set(pose,element);
-      this.root.append(element);
-    }
+    this.clips=media.clips[actor];
     this.videos = new Map();
     this.playErrors = new Set();
     for (const [kind, clip] of Object.entries(media.clips[actor])) {
@@ -97,7 +104,7 @@ class Figure {
       if (Number.isFinite(duration) && duration > 0) {
         const rate = frame.rate ?? 1;
         const t = frame.elapsed * rate / 1000;
-        const last = Math.max(0, duration - 1/48);
+        const last = Math.max(0,duration-1/(2*this.clips[frame.kind].frameRate));
         const desired = frame.loop ? t % duration : Math.min(t, last);
         const holding = frame.hold || frame.frozen || (!frame.loop && t >= last);
         const delta = Math.abs(video.currentTime - desired);
@@ -228,7 +235,9 @@ export function runProjection(view,media,channel,{root=document.querySelector('#
     for (const actor of actors) {
       const figure = figures[actor];
       if(guide&&targets.includes(actor)){
-        figure.show({still:actor==='mongdal'?'mongdal_scroll_lowered':'songaksi_gaze',anchor:'gaze',alpha:1},false,'layout',time);
+        const pose=media.finalMotion?{still:'front',anchor:'front'}:
+          {still:actor==='mongdal'?'mongdal_scroll_lowered':'songaksi_gaze',anchor:'gaze'};
+        figure.show({...pose,alpha:1},false,'layout',time);
       }else if((live||simulated)&&state&&targets.includes(actor)){
         const frame=actorFrame(actor,state,simulated?.time??time,media,simulated?presentation.timing:timing);
         figure.show({...frame,frozen:simulated?.paused},!simulated&&snapshot.preview,state.session,time);

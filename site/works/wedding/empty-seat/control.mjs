@@ -1,9 +1,9 @@
 import {CameraInput} from './camera.mjs';
 import {Occupancy, sensorGraceMs} from './occupancy.mjs';
 import {analyzePoses,drawPose,poseFreshMs} from './pose.mjs';
-import {Sequence,calibrationKey,clamp,defaults,easySeatedDetection,heartbeatMs,normalizeSettings,now,settingsKey,snapshotKey,staleMs,visiblePhase} from './core.mjs';
+import {Sequence,actors,calibrationKey,clamp,defaults,easySeatedDetection,heartbeatMs,normalizeSettings,now,settingsKey,snapshotKey,staleMs,visiblePhase} from './core.mjs';
 import {runProjection} from './projection.mjs';
-import {verifyMedia} from './media-check.mjs';
+import {verifyAnchors,verifyMedia} from './media-check.mjs';
 import {createDirector} from './director.mjs';
 import {createCalibration} from './calibration.mjs';
 import {phaseLabels as phases} from './timeline.mjs';
@@ -778,18 +778,26 @@ export function runControl(media, channel) {
     checking=true;
     node('media-recheck').disabled=true;
     node('media-list').replaceChildren();
-    node('media-status').textContent='MP4 재생 확인 중 · 0 / 6';
+    const total=actors.length*media.kinds.length;
+    node('media-status').textContent=`MP4 재생 확인 중 · 0 / ${total}`;
     let count=0;
     try{
-      const results=await verifyMedia(media,({name,status,info})=>{
-      const item = document.createElement('li');
-      item.dataset.status=status;
-      item.textContent=`${name}.mp4 · ${info}`;
-      node('media-list').append(item);
-      node('media-status').textContent=`MP4 재생 확인 중 · ${++count} / 6`;
-      });
-      permitOutput=results.length===6&&results.every(result=>result.status==='ready');
-      node('media-status').textContent=permitOutput?'검수 등록 영상 6개 재생 준비 완료':'MP4 재생 검증 실패 · 영상 파일 상태를 확인하세요. 수동 정지 이미지 리허설은 사용할 수 있습니다.';
+      const [results,anchorErrors]=await Promise.all([verifyMedia(media,({name,status,info})=>{
+        const item = document.createElement('li');
+        item.dataset.status=status;
+        item.textContent=`${name}.mp4 · ${info}`;
+        node('media-list').append(item);
+        node('media-status').textContent=`MP4 재생 확인 중 · ${++count} / ${total}`;
+      }),verifyAnchors(media)]);
+      for(const path of anchorErrors){
+        const item=document.createElement('li');
+        item.dataset.status='error';
+        item.textContent=`${path.split('/').at(-1)} · 자세 이미지 불러오기 실패`;
+        node('media-list').append(item);
+      }
+      permitOutput=results.length===total&&results.every(result=>result.status==='ready')&&!anchorErrors.length;
+      node('media-status').textContent=permitOutput?`검수 등록 영상 ${total}개 재생 준비 완료`:
+        '영상 검증 실패 · 영상 파일 상태를 확인하세요. 수동 정지 이미지 리허설은 사용할 수 있습니다.';
     }finally{
       checking=false;
       node('media-recheck').disabled=false;

@@ -141,8 +141,9 @@ export function createDirector(node,media,{getSettings,update,applyProfile,opera
       group.hidden=!actorForView(view,values.swap).includes(actor);sync(layout);check.checked=layout.safe;
     }
     syncTiming({...values.timing,enterMs:values.enterMs,exitMs:values.exitMs});
-    const limits=['reveal','lean'].map(key=>[key,motionTiming(media,values.timing,key)]).filter(([,r])=>r.limited);
-    node('timing-warning').textContent=limits.map(([key,r])=>`${key==='reveal'?'얼굴 공개':'기울임'}은 0.65–1.60배 범위에서 ${seconds(r.duration)}로 재생`).join(' · ');
+    const names={reveal:'얼굴 공개',gaze:'중앙을 향한 시선',lean:'기울임',inspect:'중앙 다시 보기'};
+    const limits=media.kinds.filter(key=>key in names).map(key=>[key,motionTiming(media,values.timing,key)]).filter(([,r])=>r.limited);
+    node('timing-warning').textContent=limits.map(([key,r])=>`${names[key]}은 0.65–1.60배 범위에서 ${seconds(r.duration)}로 재생`).join(' · ');
     timeline=rehearsalTimeline(media,values.timing);
     node('timing-total').textContent=`미리보기 전체 ${seconds(timeline.total)} · 관객 모드의 호흡은 이탈까지 계속`;
     position=Math.min(position,timeline.total);seek.max=String(timeline.total);

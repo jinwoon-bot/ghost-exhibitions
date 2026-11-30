@@ -1,8 +1,10 @@
-import {actorOffset,clipRates,motionTiming,normalizeTiming,phaseLengths,timingDefaults} from './timeline.mjs';
+import {actorOffset,clipRates,finalPhaseLengths,frontOffset,motionTiming,normalizeTiming,phaseLengths,phases,timingDefaults} from './timeline.mjs';
 import {cameraAngles,normalizeSeatReference} from './seat-reference.mjs';
 
 export const actors = ['mongdal', 'songaksi'];
 export const clipKinds = ['reveal', 'lean', 'breath_loop'];
+const finalClipKinds = ['reveal','gaze','lean','inspect','breath_loop'];
+export const finalAnchors = ['covered','front','gaze','lean','inspect'];
 export const viewNames = ['control', 'dual', 'left', 'right'];
 export const snapshotKey = 'empty-wedding-seat:snapshot:v1';
 export const settingsKey = 'empty-wedding-seat:settings:v1';
@@ -75,22 +77,29 @@ export function figureGeometry(layout,view,width,height) {
 }
 
 export function readMedia(raw) {
+  const finalMotion=raw?.take==='center-gaze';
+  const kinds=finalMotion?finalClipKinds:clipKinds;
+  const directory=finalMotion?'assets/final-motion':'assets/video_final';
+  const frameRate=finalMotion?60:24;
   const clips = {};
   for (const actor of actors) {
     clips[actor] = {};
-    for (const kind of clipKinds) {
+    for (const kind of kinds) {
       const key = `${actor}_${kind}`;
       const duration = raw?.clips?.[key]?.durationMs;
       if (Number.isFinite(duration) && duration >= 1000 && duration <= 30000) {
-        clips[actor][kind] = {url: `assets/video_final/${key}.mp4`, duration};
+        clips[actor][kind] = {url: `${directory}/${key}.mp4`, duration,frameRate};
       }
     }
   }
-  return {clips, complete: actors.every(actor => clipKinds.every(kind => clips[actor][kind]))};
+  const anchors=finalMotion?Object.fromEntries(actors.map(actor=>[actor,Object.fromEntries(finalAnchors.map(pose=>
+    [pose,`animation-review/motion/${actor}_${pose}.png`]))])):null;
+  return {clips,kinds,anchors,finalMotion,complete:actors.every(actor=>kinds.every(kind=>clips[actor][kind]))};
 }
 
-const nextPhase = {seated_wait: 'appearing', appearing: 'revealing', revealing: 'gazing', gazing: 'leaning', leaning: 'holding'};
-export const visiblePhase = phase => ['appearing', 'revealing', 'gazing', 'leaning', 'holding'].includes(phase);
+const motionPhases=phases.slice(1,-1);
+const nextPhase=Object.fromEntries(phases.slice(0,-2).map((phase,index)=>[phase,phases[index+1]]));
+export const visiblePhase = phase => motionPhases.includes(phase);
 
 export class Sequence {
   constructor(onChange = () => {}) {
@@ -160,8 +169,13 @@ export function actorFrame(actor, state, at, media, timing=timingDefaults) {
   const phase = state.phase;
   if (phase === 'exiting') {
     const frozen = actorFrame(actor, state.from, state.since, media,timing);
-    return {...frozen, hold: true, alpha: frozen.alpha * (1 - clamp((at - state.since) / timing.exit, 0, 1))};
+    const elapsed=Math.max(0,at-state.since);
+    const t=clamp(elapsed/timing.exit,0,1);
+    const fade=media.finalMotion?t*t*(3-2*t):t;
+    const continues=media.finalMotion&&frozen.loop;
+    return {...frozen,hold:!continues,elapsed:continues?frozen.elapsed+elapsed:frozen.elapsed,alpha:frozen.alpha*(1-fade)};
   }
+  if(media.finalMotion)return finalActorFrame(actor,state,at,media,timing);
   const covered = `${actor}_covered`;
   const gaze = actor === 'mongdal' ? 'mongdal_scroll_lowered' : 'songaksi_gaze';
   const lean = actor === 'mongdal' ? 'mongdal_lean_with_scroll' : 'songaksi_lean';
@@ -186,6 +200,42 @@ export function actorFrame(actor, state, at, media, timing=timingDefaults) {
   }
   return {still: lean, anchor:'lean', end: lean, alpha: 1, kind: 'breath_loop', loop: true,
     elapsed,rate:timing.breathSpeed/100*(actor==='mongdal'?.93:1),breathLevel:timing.breathLevel/100};
+}
+
+const cuts={
+  revealing:['reveal','covered','front'],gazing:['gaze','front','gaze'],
+  leaning:['lean','gaze','lean'],inspecting:['inspect','lean','inspect'],
+};
+
+function finalActorFrame(actor,state,at,media,timing) {
+  const covered={still:'covered',anchor:'covered',alpha:0};
+  if(!visiblePhase(state.phase))return covered;
+  const spans=finalPhaseLengths(media,timing);
+  let elapsed=Math.max(0,at-state.since);
+  for(const phase of phases){
+    if(phase===state.phase)break;
+    elapsed+=spans[phase];
+  }
+  if(state.phase==='holding')elapsed+=timing.revealOffset+frontOffset(timing);
+  // The ensemble clock follows the first arrival, while each actor retains
+  // its own entrance and front hold. Either actor may be in the breath loop.
+  elapsed-=spans.seated_wait+(actor==='songaksi'?timing.revealOffset:0);
+  if(elapsed<0)return covered;
+  for(const phase of motionPhases){
+    if(phase==='holding')break;
+    const length=spans[phase]+(phase==='fronting'&&actor==='songaksi'?frontOffset(timing):0);
+    if(elapsed>=length){elapsed-=length;continue;}
+    if(phase==='appearing'){
+      const t=elapsed/length;
+      return {...covered,alpha:t*t*(3-2*t)};
+    }
+    if(phase==='fronting')return {still:'front',anchor:'front',alpha:1};
+    const [kind,anchor,end]=cuts[phase];
+    const duration=media.clips[actor][kind]?.duration;
+    return {still:anchor,anchor,end,alpha:1,kind,elapsed,rate:duration?clamp(duration/length,clipRates.min,clipRates.max):1};
+  }
+  return {still:'inspect',anchor:'inspect',alpha:1,kind:'breath_loop',loop:true,elapsed,
+    rate:timing.breathSpeed/100,breathLevel:timing.breathLevel/100};
 }
 
 export function actorForView(view, swap) {

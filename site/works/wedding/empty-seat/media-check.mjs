@@ -1,4 +1,15 @@
-import {actors,clipKinds} from './core.mjs';
+import {actors} from './core.mjs';
+
+export async function verifyAnchors(media) {
+  const paths=Object.values(media.anchors??{}).flatMap(Object.values);
+  const result=await Promise.allSettled(paths.map(async path=>{
+    const image=new Image();
+    image.src=path;
+    await image.decode();
+    if(image.naturalWidth!==720||image.naturalHeight!==720)throw Error('정지 프레임 규격 불일치');
+  }));
+  return paths.filter((_,index)=>result[index].status==='rejected');
+}
 
 export function mediaError(video) {
   const problem={1:'재생 요청 취소',2:'동영상 수신 실패',3:'동영상 디코딩 실패',4:'지원하지 않는 MP4 또는 파일 경로 오류'}[video.error?.code];
@@ -73,7 +84,7 @@ export async function verifyMedia(media, onResult) {
   const results=[];
   try{
     for(const actor of actors){
-      for(const kind of clipKinds){
+      for(const kind of media.kinds){
         const name=`${actor}_${kind}`,clip=media.clips[actor][kind];
         let result={name,status:'missing',info:'미등록'};
         if(clip){
