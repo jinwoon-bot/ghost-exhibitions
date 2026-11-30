@@ -161,12 +161,25 @@ function hasRevealFrame(v){
   const time=v.requestVideoFrameCallback ? presentedFrame.get(v) : v.currentTime;
   return !v.seeking&&v.readyState>=2&&time>=PHOTO_FRAME_T;
 }
+let weddingReady;
 ["wedding","scare","shutter","v_start","v3","v2","v1"].forEach(k=>{
   const a = new Audio(); a.preload="auto";
-  a.addEventListener("canplaythrough", ()=>{ A.snd[k]=a; }, {once:true});
-  a.addEventListener("error", ()=>{});
+  if(k==="wedding"){
+    weddingReady=new Promise(resolve=>{
+      a.addEventListener("canplay",()=>{ A.snd[k]=a; resolve(); },{once:true});
+      a.addEventListener("error",()=>resolve(),{once:true});
+    });
+  }else a.addEventListener("canplaythrough",()=>{ A.snd[k]=a; },{once:true});
   a.src = `assets/${k}.mp3`;
 });
+async function waitForWeddingMusic(){
+  let timer;
+  try{
+    await Promise.race([weddingReady,new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(Error("혼례 음악을 준비하지 못했습니다. 다시 시작하세요.")),12000);
+    })]);
+  }finally{ clearTimeout(timer); }
+}
 function playFile(k, vol=1){
   const a = A.snd[k]; if(!a) return false;
   try { a.currentTime=0; a.volume=vol; a.playbackRate=1; a.play().catch(()=>{}); } catch(e){ return false; }
@@ -664,6 +677,7 @@ $("#start").addEventListener("click", async ()=>{
     try{ await startCam(CFG.cam); }catch(e){ await startCam(""); }
     await listCams();
     await initPose();
+    await waitForWeddingMusic();
     $("#start").style.display="none";
     document.documentElement.requestFullscreen?.().catch(()=>{});
     stateT=performance.now(); requestAnimationFrame(loop);
