@@ -19,7 +19,7 @@ body.hidecur{cursor:none}
 #panel button:hover{background:#264040}
 canvas.prev{width:100%;background:#111;border:1px solid #333;display:block;margin-top:4px}
 #roiCv{cursor:crosshair}
-#stat{font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.55;background:#0d0d0d;padding:6px 8px;border:1px solid #222;white-space:pre}
+#stat{font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.55;background:#0d0d0d;padding:6px 8px;border:1px solid #222;white-space:pre-wrap;overflow-wrap:anywhere}
 .meter{height:8px;background:#222;position:relative;margin:4px 0}
 .meter i{position:absolute;left:0;top:0;bottom:0;background:#4c9}
 .meter b{position:absolute;top:-3px;bottom:-3px;width:2px;background:#f55}
@@ -34,8 +34,10 @@ canvas.prev{width:100%;background:#111;border:1px solid #333;display:block;margi
   <div id="stat">-</div>
 
   <h3>카메라</h3>
+  <label>연결 구성 <select id="cameraMode"><option value="one">카메라 1대 공유</option><option value="two">카메라 2대</option></select></label>
   <label>사람 인식 <select id="selPersonCam"></select></label>
   <label>수화기 영역 감시 <select id="selPhoneCam"></select></label>
+  <button id="reconnectCameras">카메라 다시 연결</button>
 
   <h3>소리 출력</h3>
   <label>스피커 (전체 소리) <select id="selScreenSink"></select></label>
@@ -43,6 +45,9 @@ canvas.prev{width:100%;background:#111;border:1px solid #333;display:block;margi
   <label>전화벨 나오는 곳 <select id="ringOut"><option value="speaker">스피커</option><option value="aux">수화기(AUX)</option></select></label>
   <div class="hint">수화기(AUX): 이상한 소리 + 장산범 목소리(final.mp4)<br>스피커: 전화벨 · 지지직 · 저음 · TV 꺼지는 소리</div>
   <label>장산범 목소리를 스피커에도 <input type="checkbox" id="voiceBoth"></label>
+  <button id="testTv">TV 출력 확인</button>
+  <button id="testAux">수화기 출력 확인</button>
+  <div class="hint" id="audioTestStatus" role="status"></div>
 
   <h3>사람 인식</h3>
   <canvas id="personCv" class="prev" width="320" height="240"></canvas>
@@ -50,21 +55,27 @@ canvas.prev{width:100%;background:#111;border:1px solid #333;display:block;margi
 
   <h3>수화기 드는 동작</h3>
   <label>감지 방식 <select id="liftMode">
-    <option value="both">손을 귀에 + 수화기 영역</option>
-    <option value="gesture">손을 귀에 대는 동작만</option>
-    <option value="roi">수화기 영역만</option>
+    <option value="auto">자동</option>
+    <option value="roi">전화기 영역만</option>
+    <option value="gesture">손과 귀 자세만</option>
+    <option value="both">두 조건 결합</option>
   </select></label>
   <label>귀-손 거리(클수록 쉽게 인식) <input type="range" id="earDist" min="0.3" max="1.5" step="0.05"></label>
+  <label>동작 유지 (밀리초) <input type="range" id="holdMs" min="350" max="2000" step="50"><output id="holdValue"></output></label>
   <label>후크 스위치(가장 확실) <select id="hook">
     <option value="off">사용 안 함</option>
     <option value="down">누르고 있음 = 내려놓음 (보통)</option>
     <option value="up">누르고 있음 = 들었음</option>
   </select></label>
-  <div class="hint">전화기 후크 스위치를 USB 키보드 모듈(스페이스 키)이나 USB 게임패드 모듈 버튼에 연결하면 100% 인식돼요. 상태: <b id="hookStat">-</b></div>
+  <div class="hint">전자 센서가 없는 전화기는 후크 스위치를 끄고 카메라로 감지합니다. 입력 상태 <b id="hookStat">-</b></div>
   <canvas id="roiCv" class="prev" width="320" height="240"></canvas>
   <div class="meter"><i id="diffBar"></i><b id="thrMark"></b></div>
   <label>영역 민감도(빨간선, 변한 면적 %) <input type="range" id="liftThr" min="2" max="60" step="1"></label>
-  <button id="btnBase">기준 저장 (수화기 내려놓은 상태)</button>
+  <button id="btnBase">내려놓음 저장</button>
+  <button id="btnRaised">들어 올림 저장</button>
+  <div class="hint" id="calibrationStatus" role="status"></div>
+  <button id="exportCalibration">보정 내보내기</button>
+  <label>보정 불러오기 <input id="importCalibration" type="file" accept=".json,application/json"></label>
 
   <h3>타이밍</h3>
   <label>벨 울리는 최대(초) <input type="range" id="ringTimeout" min="10" max="90" step="1"></label>
@@ -94,21 +105,41 @@ canvas.prev{width:100%;background:#111;border:1px solid #333;display:block;margi
   <button id="tRing">벨 테스트</button>
   <button id="tFinal">마지막 (E)</button>
   <button id="tReset">리셋 (R)</button>
+  <button id="testSensors" aria-pressed="false">카메라 감지 테스트</button>
+  <div class="hint">감지 테스트 중에는 장면과 음성을 시작하지 않습니다.</div>
   <div class="hint">H 패널 · F 전체화면 · P 사람 강제 · L 수화기 들기/내리기 · E 마지막 바로 · R 리셋</div>
 </div>
 
 <script type="module">
+import {AudioOutput,VoiceGraph} from './audio-routing.mjs';
+import {liftModes,normalizeProfile,normalizeRoi} from './detection.mjs';
+import {Sensors} from './sensors.mjs';
+
 const $ = s => document.querySelector(s);
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 
 /* ================= settings ================= */
 const DEF = { personCam:'', phoneCam:'', screenSink:'', phoneSink:'', voiceBoth:false, ringOut:'speaker', ringTimeout:40, weirdSec:1.8, offSec:6, endAt:7.3, hook:'off',
-  liftMode:'both', earDist:1, liftThr:12, roi:{x:.4,y:.4,w:.2,h:.2}, ringVol:3, voiceVol:2, weirdVol:1.5, ambVol:.5, bgmVol:1,
+  liftMode:'auto', cameraMode:'one', holdMs:650, earDist:1, liftThr:12, roi:{x:.4,y:.4,w:.2,h:.2}, phoneProfile:null, ringVol:3, voiceVol:2, weirdVol:1.5, ambVol:.5, bgmVol:1,
   minSize:.25, noiseAmt:1.4 };
 let S = structuredClone(DEF);
-try { Object.assign(S, JSON.parse(localStorage.getItem('jangsanGhost5') || '{}')); } catch (e) {}
-const save = () => { try { localStorage.setItem('jangsanGhost5', JSON.stringify(S)); } catch (e) {} };
+const settingsKey='jangsanGhost6';
+let storageWarning='';
+try {
+  const saved=localStorage.getItem(settingsKey), old=JSON.parse(localStorage.getItem('jangsanGhost5')||'{}');
+  Object.assign(S,saved?JSON.parse(saved):{...old,cameraMode:old.phoneCam&&old.phoneCam!==old.personCam?'two':'one',
+    liftMode:['roi','gesture'].includes(old.liftMode)?old.liftMode:'auto'});
+} catch (e) { storageWarning='저장된 설정을 읽을 수 없습니다'; }
+S.roi=normalizeRoi(S.roi);
+S.phoneProfile=normalizeProfile(S.phoneProfile);
+if(!Object.hasOwn(liftModes,S.liftMode))S.liftMode='auto';
+S.cameraMode=S.cameraMode==='two'?'two':'one';
+S.holdMs=Number.isFinite(S.holdMs)?clamp(S.holdMs,350,2000):650;
+const save = () => {
+  try { localStorage.setItem(settingsKey, JSON.stringify(S)); storageWarning=''; }
+  catch (e) { storageWarning='브라우저가 설정 저장을 차단했습니다 · 보정을 내보내세요'; }
+};
 
 /* ================= canvases ================= */
 const cv = $('#stage'), g = cv.getContext('2d');
@@ -144,7 +175,11 @@ function mkVid(src, key, tries = 0) {   // tries: 0 local file, 1 remote with CO
   if (key === 'loop') v.loop = true;
   if (tries === 1) v.crossOrigin = 'anonymous';
   v.onloadeddata = () => { VID[key] = v; VSRC[key] = ['로컬', '링크', '링크(제한)'][tries]; if (tries === 2) gradeOK = false; if (key === 'final') setupFinalAudio(); };
-  v.onerror = () => { if (tries < 2 && REMOTE[key]) mkVid(REMOTE[key], key, tries + 1); };
+  v.onerror = () => {
+    if(key==='final'&&v===VID.final){voiceError='재생 중 원본 MP4 오류 · 다시 불러오세요';return;}
+    if (tries < 2 && REMOTE[key]) mkVid(REMOTE[key], key, tries + 1);
+    else if(key==='final')voiceError='final.mp4 로드 실패';
+  };
   v.src = src; v.load();
 }
 Object.keys(VID).forEach(k => mkVid(k + '.mp4', k));
@@ -152,16 +187,37 @@ $('#fVids').onchange = e => {
   for (const f of e.target.files) { const k = f.name.toLowerCase().replace(/\.[^.]+$/, ''); if (k in VID) { mkVid(URL.createObjectURL(f), k); gradeOK = true; } }
 };
 const approachClips = () => ['a1', 'a2', 'a3'].map(k => VID[k]).filter(Boolean);
-let finalG = null, finalRouted = null;
-async function setupFinalAudio() {
-  const v = VID.final; if (!v) return;
-  v.volume = 1;
-  if (phoneCtx && finalRouted !== v && VSRC.final !== '링크(제한)') {     // boostable route: video → gain → compressor → handset
-    try { const src = phoneCtx.createMediaElementSource(v); finalG = phoneCtx.createGain(); finalG.gain.value = S.voiceVol; src.connect(finalG).connect(phoneOut); finalRouted = v; } catch (e) { console.warn(e); }
+let finalG=null, voiceMedia=null, voiceGraph=null, voiceFallback=null, voiceError='', voiceRun=null;
+function nativeSink(media,id,label) {
+  if(!media)return Promise.resolve();
+  if(!media.setSinkId){
+    if(id)voiceError=label+' 직접 출력 선택 미지원 · 기본 장치 사용';
+    return Promise.resolve();
   }
-  if (finalRouted !== v && v.setSinkId) { try { await v.setSinkId(S.phoneSink || ''); } catch (e) { console.warn(e); } }
-  finalEcho = new Audio(v.src); finalEcho.preload = 'auto'; finalEcho.volume = 1;
-  if (finalEcho.setSinkId) { try { await finalEcho.setSinkId(S.screenSink || ''); } catch (e) {} }
+  if(media.sinkId===(id||''))return Promise.resolve();
+  return media.setSinkId(id||'').catch(async error=>{
+    voiceError=label+' 직접 출력 실패 · '+error.name;
+    try{await media.setSinkId('');}catch(error){voiceError+=' · 기본 출력도 실패 ('+error.name+')';}
+  });
+}
+async function setupFinalAudio() {
+  const v=VID.final;
+  if(!v||!voiceGraph||!phoneOut||!screenOut)return;
+  if(v!==voiceMedia){
+    if(voiceMedia)voiceMedia.pause();
+    finalEcho?.pause();voiceGraph.detach();finalG=null;voiceMedia=v;
+    if(VSRC.final!=='링크(제한)'){
+      try{finalG=voiceGraph.attach(v,S.voiceVol);}
+      catch(error){voiceError='목소리 그래프 연결 실패 · 직접 출력 시도 ('+error.name+')';}
+    }
+    finalEcho=new Audio(v.src);
+    finalEcho.preload='auto';
+    finalEcho.addEventListener('error',()=>{if(S.voiceBoth)voiceError='TV 보조 음성 불러오기 실패';});
+  }
+  if(finalG)finalG.gain.value=voiceFallback?0:S.voiceVol;
+  else v.volume=Math.min(1,S.voiceVol);
+  await Promise.all([finalG?null:nativeSink(v,S.phoneSink,'수화기'),nativeSink(finalEcho,S.screenSink,'TV'),
+    nativeSink(voiceFallback,S.phoneSink,'수화기')]);
 }
 
 /* procedural fallback (until Kling videos are in the folder) */
@@ -190,16 +246,20 @@ function drawCover(c, im, w, h) {
 
 /* ================= audio ================= */
 let screenCtx, phoneCtx, phoneOut, crackleG, ambG, droneG, screenOut;
+let screenRoute,phoneRoute,audioStartupError='',audioInitialising=false;
 let ringBuf = null, weirdBuf = null;
 const mkNoise = (ctx, sec = 2) => { const b = ctx.createBuffer(1, ctx.sampleRate*sec, ctx.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random()*2-1; return b; };
 const loopSrc = (ctx, buf) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.start(); return s; };
 async function loadBuf(ctx, src) {
-  try { const ab = src instanceof Blob ? await src.arrayBuffer() : await (await fetch(src)).arrayBuffer(); return await ctx.decodeAudioData(ab); } catch (e) { return null; }
+  try {
+    if(src instanceof Blob)return await ctx.decodeAudioData(await src.arrayBuffer());
+    const response=await fetch(src,{signal:AbortSignal.timeout(5000)});
+    return response.ok?await ctx.decodeAudioData(await response.arrayBuffer()):null;
+  } catch(e){return null;}
 }
 async function applySinks() {
-  for (const [ctx, id] of [[screenCtx, S.screenSink], [phoneCtx, S.phoneSink]])
-    if (ctx && ctx.setSinkId) { try { await ctx.setSinkId(id || ''); } catch (e) { console.warn('sink', e); } }
-  setupFinalAudio();
+  await Promise.all([screenRoute?.select(S.screenSink),phoneRoute?.select(S.phoneSink)]);
+  await setupFinalAudio();
 }
 function limiter(ctx) {
   const c = ctx.createDynamicsCompressor(); c.threshold.value = -14; c.knee.value = 6; c.ratio.value = 12; c.attack.value = .003; c.release.value = .2;
@@ -211,20 +271,32 @@ function startBgm(buf) {
   bgmG = screenCtx.createGain(); bgmG.gain.value = 0; bgmSrc.connect(bgmG).connect(screenOut); bgmSrc.start();
 }
 async function setupAudio() {
-  screenCtx = new AudioContext(); phoneCtx = new AudioContext(); await applySinks();
+  screenCtx = new AudioContext(); phoneCtx = new AudioContext();
+  screenRoute=new AudioOutput(screenCtx);phoneRoute=new AudioOutput(phoneCtx);
+  const resume=Promise.allSettled([screenCtx.resume(),phoneCtx.resume()]);
   screenOut = screenCtx.createGain(); screenOut.connect(limiter(screenCtx));
   const bp = screenCtx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2500; bp.Q.value = .6;
   ambG = screenCtx.createGain(); ambG.gain.value = 0; loopSrc(screenCtx, mkNoise(screenCtx)).connect(bp).connect(ambG).connect(screenOut);
   droneG = screenCtx.createGain(); droneG.gain.value = 0; const lp = screenCtx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 170;
   [49, 49.7, 73.4].forEach(f => { const o = screenCtx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.connect(lp); o.start(); });
   lp.connect(droneG).connect(screenOut);
-  phoneOut = phoneCtx.createGain(); phoneOut.connect(limiter(phoneCtx)); setupFinalAudio();
+  phoneOut = phoneCtx.createGain(); phoneOut.connect(limiter(phoneCtx));
+  voiceGraph=new VoiceGraph(phoneCtx,phoneOut);
   RG.speaker = buildBell(screenCtx, screenOut); RG.aux = buildBell(phoneCtx, phoneOut);
   crackleG = phoneCtx.createGain(); crackleG.gain.value = 0; const chp = phoneCtx.createBiquadFilter(); chp.type = 'highpass'; chp.frequency.value = 900;
   loopSrc(phoneCtx, mkNoise(phoneCtx)).connect(chp).connect(crackleG).connect(phoneOut);
-  ringBuf = await loadBuf(screenCtx, 'ring.aac') || await loadBuf(screenCtx, 'ring.mp3') || await loadBuf(screenCtx, REMOTE.ring);
-  startBgm(await loadBuf(screenCtx, 'bgm.aac') || await loadBuf(screenCtx, 'bgm.mp3') || await loadBuf(screenCtx, REMOTE.bgm));
-  weirdBuf = await loadBuf(phoneCtx, 'weird.mp3') || await loadBuf(phoneCtx, 'weird.wav');
+  resume.then(results=>{
+    if(results.some(result=>result.status==='rejected'))audioStartupError='오디오 시작 권한이 필요합니다 · 출력 확인 버튼을 누르세요';
+  });
+  void applySinks();
+  void warmSounds();
+}
+async function warmSounds() {
+  await Promise.all([
+    (async()=>{const buffer=await loadBuf(screenCtx,'ring.aac')||await loadBuf(screenCtx,'ring.mp3')||await loadBuf(screenCtx,REMOTE.ring);ringBuf??=buffer;})(),
+    (async()=>startBgm(await loadBuf(screenCtx,'bgm.aac')||await loadBuf(screenCtx,'bgm.mp3')||await loadBuf(screenCtx,REMOTE.bgm)))(),
+    (async()=>{const buffer=await loadBuf(phoneCtx,'weird.mp3')||await loadBuf(phoneCtx,'weird.wav');weirdBuf??=buffer;})(),
+  ]);
 }
 $('#fRing').onchange  = async e => { const f = e.target.files[0]; if (f && screenCtx) ringBuf  = await loadBuf(screenCtx, f); };
 $('#fWeird').onchange = async e => { const f = e.target.files[0]; if (f && phoneCtx) weirdBuf = await loadBuf(phoneCtx, f); };
@@ -241,16 +313,16 @@ const ringCtx = () => S.ringOut === 'aux' ? phoneCtx : screenCtx;
 const ringDest = () => S.ringOut === 'aux' ? phoneOut : screenOut;
 /* ring: one ring → stop → 2s → ring again (repeats) */
 const RING_ON = 1.2, RING_GAP = 2.0;
-let ringing = false, ringT0 = 0, ringFileSrc = null, ringTimer = 0;
+let ringing = false, ringT0 = 0, ringFileSrc = null, ringTimer = 0, ringClip = null;
 function ringFileOnce() {
-  if (!ringing) return; const c = ringCtx(), s = c.createBufferSource(), gg = c.createGain(); s.buffer = ringBuf; gg.gain.value = S.ringVol;
+  if (!ringing) return; const c = ringCtx(), s = c.createBufferSource(), gg = c.createGain(); s.buffer = ringClip; gg.gain.value = S.ringVol;
   s.connect(gg).connect(ringDest()); s.onended = () => { if (ringing) ringTimer = setTimeout(ringFileOnce, RING_GAP*1000); }; s.start(); ringFileSrc = s;
 }
-function ringStart() { if (ringing) return; ringing = true; ringT0 = performance.now()/1000; if (ringBuf) ringFileOnce(); }
+function ringStart() { if (ringing||!RG.speaker) return; ringing = true; ringT0 = performance.now()/1000; ringClip=ringBuf; if (ringClip) ringFileOnce(); }
 function ringStop() { ringing = false; clearTimeout(ringTimer); if (!RG.aux) return;
   for (const [gg, c] of [[RG.speaker, screenCtx], [RG.aux, phoneCtx]]) { gg.gain.cancelScheduledValues(c.currentTime); gg.gain.setTargetAtTime(0, c.currentTime, .01); }
   if (ringFileSrc) { try { ringFileSrc.stop(); } catch (e) {} ringFileSrc = null; } }
-function ringTick() { if (!ringing || ringBuf) return; const ph = (performance.now()/1000 - ringT0) % (RING_ON + RING_GAP);
+function ringTick() { if (!ringing || ringClip) return; const ph = (performance.now()/1000 - ringT0) % (RING_ON + RING_GAP);
   for (const k of ['speaker', 'aux']) { const c = k === 'aux' ? phoneCtx : screenCtx; RG[k].gain.setTargetAtTime(k === S.ringOut && ph < RING_ON ? S.ringVol*.5 : 0, c.currentTime, .008); } }
 
 /* strange sound in the handset right after pick-up */
@@ -285,30 +357,39 @@ function powerOffSound() {
 
 /* ================= cameras ================= */
 const vPerson = document.createElement('video'), vPhone = document.createElement('video');
-[vPerson, vPhone].forEach(v => { v.muted = true; v.playsInline = true; });
-let streams = {};
-async function openCam(id) {
-  const k = id || 'default'; if (streams[k]) return streams[k];
-  return streams[k] = await navigator.mediaDevices.getUserMedia({ audio:false, video: id ? { deviceId:{exact:id}, width:640, height:480 } : { width:640, height:480 } });
+const sensors=new Sensors(vPerson,vPhone,S,save);
+let deviceWarning='', outputNames=new Map();
+const REQUEST_OUTPUT=':request-output';
+function fill(sel,list,current,def) {
+  const el=$(sel);
+  el.replaceChildren(new Option(def,''));
+  list.forEach((device,i)=>{
+    if(device.deviceId&&device.deviceId!=='default')el.add(new Option(device.label||`장치 ${i+1}`,device.deviceId));
+  });
+  if(current&&![...el.options].some(option=>option.value===current))el.add(new Option('저장 장치 · 현재 목록에 없음',current));
+  el.value=current||'';
 }
 async function setupCams() {
-  Object.values(streams).forEach(s => s.getTracks().forEach(t => t.stop())); streams = {};
-  try { vPerson.srcObject = await openCam(S.personCam); await vPerson.play(); } catch (e) { console.warn('person cam', e); }
-  try { vPhone.srcObject = (S.phoneCam || '') === (S.personCam || '') ? vPerson.srcObject : await openCam(S.phoneCam); await vPhone.play(); } catch (e) { console.warn('phone cam', e); }
-  baseline = null; baseAt = performance.now() + 2500;
+  $('#selPhoneCam').disabled=S.cameraMode==='one';
+  await sensors.connect();await listDevices();
 }
-function fill(sel, list, cur, def) { const el = $(sel); el.innerHTML = ''; el.add(new Option(def, ''));
-  list.forEach((d, i) => { if (d.deviceId && d.deviceId !== 'default') el.add(new Option(d.label || `${d.kind} ${i+1}`, d.deviceId)); }); el.value = cur || ''; }
 async function listDevices() {
-  const ds = await navigator.mediaDevices.enumerateDevices(), cams = ds.filter(d => d.kind === 'videoinput'), outs = ds.filter(d => d.kind === 'audiooutput');
-  fill('#selPersonCam', cams, S.personCam, '기본 카메라'); fill('#selPhoneCam', cams, S.phoneCam, '기본 카메라');
-  fill('#selScreenSink', outs, S.screenSink, '기본 출력'); fill('#selPhoneSink', outs, S.phoneSink, '기본 출력');
+  try{
+    const devices=await navigator.mediaDevices.enumerateDevices();
+    const cams=devices.filter(device=>device.kind==='videoinput'),outs=devices.filter(device=>device.kind==='audiooutput');
+    outputNames=new Map(outs.map((device,i)=>[device.deviceId,device.label||`오디오 장치 ${i+1}`]));
+    fill('#selPersonCam',cams,S.personCam,'기본 카메라');fill('#selPhoneCam',cams,S.phoneCam,'기본 카메라');
+    fill('#selScreenSink',outs,S.screenSink,'기본 출력');fill('#selPhoneSink',outs,S.phoneSink,'기본 출력');
+    if(navigator.mediaDevices.selectAudioOutput){
+      for(const select of ['#selScreenSink','#selPhoneSink'])$(select).add(new Option('다른 출력 장치 허용…',REQUEST_OUTPUT));
+    }
+    deviceWarning=S.cameraMode==='two'&&sensors.cameras.one?'두 카메라에 서로 다른 장치를 선택하세요 · 현재 공유 중':'';
+  }catch(error){deviceWarning='장치 목록 확인 실패 · '+error.message;}
 }
 
 /* ================= person + "handset to ear" gesture ================= */
-let pose = null, poseMsg = '로딩중', lastLm = [], personSize = 0, rawPresent = false;
-let earCnt = 0, earOff = 0, gestureLift = false;
 async function initPose() {
+  sensors.poseMessage='MediaPipe 로딩 중';
   try {
     const CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
     const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
@@ -318,66 +399,22 @@ async function initPose() {
       for (const delegate of ['GPU', 'CPU']) {
         try {
           const vision = await import(lib), fs = await vision.FilesetResolver.forVisionTasks(wasm);
-          pose = await vision.PoseLandmarker.createFromOptions(fs, { runningMode:'VIDEO', numPoses:3, baseOptions:{ modelAssetPath:model, delegate } });
-          poseMsg = label + ' ' + delegate; return;
+          sensors.pose = await vision.PoseLandmarker.createFromOptions(fs, { runningMode:'VIDEO', numPoses:3, baseOptions:{ modelAssetPath:model, delegate } });
+          sensors.poseMessage = label + ' ' + delegate; return;
         } catch (e) { console.warn(label, delegate, e); }
       }
     }
     throw new Error('pose unavailable');
-  } catch (e) { pose = null; poseMsg = '⚠ MediaPipe 로드 실패 — 손 동작 인식 불가 (download.bat 실행 확인)'; }
+  } catch (e) { sensors.pose = null; sensors.poseMessage = 'MediaPipe 로드 실패 · 관객 및 손과 귀 인식 보류'; }
 }
-const mCv = document.createElement('canvas'); mCv.width = 80; mCv.height = 60; const mCtx = mCv.getContext('2d', { willReadFrequently:true });
-let mPrev = null;
-const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-function handAtEar(lm) {   // a hand raised to the side of the head (holding a handset)
-  const sw = Math.max(dist(lm[11], lm[12]), .04), shY = Math.min(lm[11].y, lm[12].y), nose = lm[0];
-  for (const [wr, idx, pk] of [[15, 19, 17], [16, 20, 18]]) {
-    const hand = [lm[wr], lm[idx], lm[pk]].filter(q => (q.visibility ?? 1) > .2); if (!hand.length) continue;
-    for (const h of hand) {
-      const dEar = Math.min(dist(h, lm[7]), dist(h, lm[8]));
-      const nearHead = Math.abs(h.x - nose.x) < sw * S.earDist && h.y < shY + sw*.2 && h.y > nose.y - sw*1.2;
-      if (dEar < sw * S.earDist * .8 || nearHead) return true;
-    }
-  }
-  return false;
-}
-function detectPerson(now) {
-  if (vPerson.readyState < 2) return;
-  if (pose) {
-    const r = pose.detectForVideo(vPerson, now); lastLm = r.landmarks || []; let best = 0, ear = false;
-    for (const lm of lastLm) { let a = 1, b = 0; for (const q of lm) { const y = clamp(q.y); a = Math.min(a, y); b = Math.max(b, y); } best = Math.max(best, b - a); if (handAtEar(lm)) ear = true; }
-    personSize = best; rawPresent = best >= S.minSize;
-    if (ear) { earCnt++; earOff = 0; if (earCnt >= 3) gestureLift = true; } else { earOff++; earCnt = 0; if (earOff > 15) gestureLift = false; }
-  } else {
-    mCtx.drawImage(vPerson, 0, 0, 80, 60); const d = mCtx.getImageData(0, 0, 80, 60).data; let sum = 0;
-    if (mPrev) for (let i = 0; i < d.length; i += 4) sum += Math.abs(d[i] - mPrev[i]);
-    mPrev = Uint8ClampedArray.from(d); personSize = sum / 4800 / 30; rawPresent = personSize > S.minSize * .5;
-  }
-}
-const pCv = document.createElement('canvas'); pCv.width = 160; pCv.height = 120; const pCtx = pCv.getContext('2d', { willReadFrequently:true });
-let baseline = null, baseAt = 0, diff = 0, liftCnt = 0, downCnt = 0, roiLift = false, keyLift = false;
-function roiGray() {
-  if (vPhone.readyState < 2) return null; pCtx.drawImage(vPhone, 0, 0, 160, 120);
-  const x = Math.round(S.roi.x*160), y = Math.round(S.roi.y*120), w = Math.max(2, Math.round(S.roi.w*160)), h = Math.max(2, Math.round(S.roi.h*120));
-  const d = pCtx.getImageData(x, y, w, h).data, out = new Float32Array(w*h);
-  for (let i = 0, j = 0; i < d.length; i += 4, j++) out[j] = d[i]*.3 + d[i+1]*.59 + d[i+2]*.11; return out;
-}
-function captureBaseline() { baseline = roiGray(); liftCnt = downCnt = 0; roiLift = false; }
-function detectLift(now) {
-  if (!baseline && baseAt && now > baseAt) { captureBaseline(); baseAt = 0; }
-  const cur = roiGray(); if (!cur || !baseline || cur.length !== baseline.length) { diff = 0; return; }
-  let c = 0; for (let i = 0; i < cur.length; i++) if (Math.abs(cur[i] - baseline[i]) > 22) c++; diff = c / cur.length * 100;
-  if (diff > S.liftThr) { liftCnt++; downCnt = 0; if (liftCnt > 3) roiLift = true; }
-  else if (diff < S.liftThr * .6) { downCnt++; liftCnt = 0; if (downCnt > 12) roiLift = false; }
-  if (state === 'idle' && !present && !roiLift) for (let i = 0; i < cur.length; i++) baseline[i] = baseline[i]*.995 + cur[i]*.005;
-}
+let keyLift=false,sensorTest=false,sensorError='';
 let hookKey = false, hookPad = false, hookSeen = false;
 addEventListener('keydown', e => { if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) { hookKey = true; hookSeen = true; } } });
 addEventListener('keyup', e => { if (e.code === 'Space') hookKey = false; });
 function pollPad() { let p = false; for (const gp of (navigator.getGamepads ? navigator.getGamepads() : [])) if (gp) for (const b of gp.buttons) if (b.pressed) p = true; if (p) hookSeen = true; hookPad = p; }
 const hookPressed = () => hookKey || hookPad;
 const hookLift = () => S.hook === 'off' || !hookSeen ? false : (S.hook === 'down' ? !hookPressed() : hookPressed());
-const lifted = () => keyLift || hookLift() || (S.liftMode !== 'roi' && gestureLift) || (S.liftMode !== 'gesture' && roiLift);
+const lifted = () => keyLift || hookLift() || sensors.result.confirmed;
 
 /* ================= state machine =================
    idle → approach(a1~a3) → ring(loop.mp4 + bell) → weird(handset noise) → final(final.mp4 with voice)
@@ -389,18 +426,88 @@ const setState = s => { state = s; st0 = performance.now(); };
 const since = () => (performance.now() - st0) / 1000;
 const PROC_APPROACH = 22, PROC_FINAL = 9;
 function rewindAll() { Object.values(VID).forEach(v => { if (v) { v.pause(); try { v.currentTime = 0; } catch (e) {} } }); if (finalEcho) { finalEcho.pause(); finalEcho.currentTime = 0; } ai = 0; }
-function stopFinal() { if (VID.final) VID.final.pause(); if (finalEcho) finalEcho.pause(); if (synthVoiceStop) { synthVoiceStop(); synthVoiceStop = null; } crackleG && crackleG.gain.setTargetAtTime(0, phoneCtx.currentTime, .05); }
+function stopFinal() {
+  VID.final?.pause();finalEcho?.pause();voiceFallback?.pause();
+  if(voiceFallback&&voiceRun?.video)voiceRun.video.muted=false;
+  voiceFallback=null;voiceRun=null;
+  if(synthVoiceStop){synthVoiceStop();synthVoiceStop=null;}
+  if(crackleG)crackleG.gain.setTargetAtTime(0,phoneCtx.currentTime,.05);
+}
 function finalDur() { return VID.final ? VID.final.duration || PROC_FINAL : PROC_FINAL; }
 function finalTime() { return VID.final ? VID.final.currentTime : since(); }
-function goWeird() { ringStop(); if (VID.loop) VID.loop.pause(); setState('weird'); weirdSound(); }
-function goFinal() { resetEnding();
+function goWeird() {
+  if(!phoneOut){audioStartupError='오디오 준비 실패 · 출력 확인 버튼으로 다시 연결하세요';return;}
+  if(state==='final'||state==='off')stopFinal();
+  stopOutputTest();ringStop();if(VID.loop)VID.loop.pause();
+  setState('weird');weirdSound();
+}
+function playPrimary(run) {
+  return run.video.play().catch(error=>{
+    if(voiceRun===run)voiceError='영상·음성 재생 실패 ('+error.name+') · 출력 확인을 누르세요';
+  });
+}
+async function recoverVoice(run) {
+  const v=run.video;
+  const audio=new Audio(v.currentSrc||v.src);
+  audio.volume=Math.min(1,S.voiceVol);
+  try{
+    await nativeSink(audio,S.phoneSink,'수화기');
+    if(voiceRun!==run)return;
+    audio.currentTime=v.currentTime;
+    await audio.play();
+    if(voiceRun!==run){audio.pause();return;}
+    if(finalG)finalG.gain.value=0;
+    v.muted=true;voiceFallback=audio;
+    voiceError='Web Audio 신호 미검출 · 원본 음성을 직접 출력 중';
+    audio.addEventListener('error',()=>{if(voiceRun===run)voiceError='직접 출력도 중단됨 · 파일과 장치를 확인하세요';});
+  }catch(error){
+    if(voiceRun===run)voiceError='음성 신호 없음 · 직접 출력 실패 ('+error.name+')';
+  }
+}
+function inspectVoice(now) {
+  const run=voiceRun;
+  if(!run)return;
+  const v=run.video;
+  if(v!==VID.final){voiceError='재생 중 원본 영상이 교체됐습니다 · 리셋 후 다시 시험하세요';stopFinal();setState('dark');return;}
+  if(v.currentTime!==run.position){run.position=v.currentTime;run.progressAt=now;}
+  const stalled=now-run.progressAt;
+  if(!v.ended&&stalled>850&&!run.retried){
+    run.retried=true;void playPrimary(run);
+  }
+  if(!v.ended&&stalled>3200){
+    voiceError='원본 영상·음성 진행 중단 · 브라우저 권한과 파일을 확인하세요';
+    stopFinal();setState('dark');return;
+  }
+  if(!finalG||v.src!==BUNDLED_FINAL||S.voiceVol<=0||run.fallbackTried||v.paused)return;
+  const voiceExpected=(v.currentTime>1.35&&v.currentTime<6.8)||(v.currentTime>8.55&&v.currentTime<10.8);
+  const silent=voiceExpected&&(phoneCtx.state!=='running'||voiceGraph.level()<.0005);
+  if(!silent)run.silentAt=null;
+  else{
+    run.silentAt??=now;
+    if(now-run.silentAt>1050){run.fallbackTried=true;void recoverVoice(run);}
+  }
+}
+function goFinal() {
+  resetEnding();
   setState('final'); crackleG.gain.setTargetAtTime(.03, phoneCtx.currentTime, .05);
-  if (VID.final) { if (finalG) finalG.gain.value = S.voiceVol; VID.final.currentTime = 0; VID.final.play().catch(console.warn);
-    if (S.voiceBoth && finalEcho) { finalEcho.volume = 1; finalEcho.currentTime = 0; finalEcho.play().catch(() => {}); } }
-  else synthVoice(PROC_FINAL);
+  if(VID.final){
+    voiceError='';
+    void setupFinalAudio();
+    const v=VID.final;v.currentTime=0;v.muted=false;
+    voiceRun={video:v,position:0,progressAt:performance.now(),silentAt:null,retried:false,fallbackTried:false};
+    void playPrimary(voiceRun);
+    if(S.voiceBoth&&finalEcho){
+      finalEcho.volume=1;finalEcho.currentTime=0;
+      finalEcho.play().catch(error=>{voiceError='TV 보조 음성 재생 실패 ('+error.name+')';});
+    }
+  }else{
+    voiceError='원본 final.mp4 없음 · 기존 대체 소리 사용';
+    synthVoice(PROC_FINAL);
+  }
 }
 function update(dt, now) {
-  const raw = rawPresent || forcePerson;
+  if(sensorTest)return;
+  const raw = sensors.person.detected || forcePerson;
   if (raw) { presT += dt; absT = 0; if (presT > .4) present = true; } else { absT += dt; presT = 0; if (absT > 2.5) present = false; }
   const clips = approachClips();
   switch (state) {
@@ -418,7 +525,15 @@ function update(dt, now) {
       if (lifted() && since() > .4) goWeird();
       else if (since() > S.ringTimeout) { ringStop(); setState('retreat'); } break;
     case 'weird': if (since() >= S.weirdSec) goFinal(); break;
-    case 'final': if (finalTime() >= S.endAt || (VID.final && VID.final.ended)) { setState('off'); } break;
+    case 'final': {
+      const time=finalTime();
+      if(time>=S.endAt||VID.final?.ended){
+        setState('off');
+        // Keep the original sound cue relative to the media cue, even if a render frame arrived late.
+        if(VID.final)st0-=Math.max(0,time-S.endAt)*1000;
+      }
+      break;
+    }
     case 'off': updateEnding(now); break;
     case 'dark': if (since() > 4) { rewindAll(); resetEnding(); setState('cool'); } break;
     case 'retreat': if (since() > 2.2) { ringStop(); stopFinal(); rewindAll(); setState('cool'); } break;
@@ -427,9 +542,9 @@ function update(dt, now) {
   if (Math.random() < .12 || Math.abs(p - dispP) > .08) dispP = p;
   if (['approach', 'ring'].includes(state) && now > echoUntil && Math.random() < .004 + p*.008) echoUntil = now + 90 + Math.random()*200;
 }
-function toRing() { if (!roiLift) captureBaseline(); setState('ring'); ringStart(); if (VID.loop) { VID.loop.currentTime = 0; VID.loop.play().catch(() => {}); } }
+function toRing() { stopOutputTest();sensors.decision.reset();setState('ring');ringStart();if(VID.loop){VID.loop.currentTime=0;VID.loop.play().catch(()=>{});} }
 window.__st = () => [state, since().toFixed(2)];
-function reset() { ringStop(); stopFinal(); rewindAll(); p = dispP = 0; keyLift = false; setState('idle'); }
+function reset() { stopOutputTest();ringStop();stopFinal();rewindAll();sensors.decision.reset();p=dispP=0;keyLift=false;setState('idle'); }
 
 /* ================= render frame into the tape canvas ================= */
 function currentSource() {
@@ -557,38 +672,182 @@ function renderSignalLoss(elapsed, n, t, now) {
 
 /* ================= panel ================= */
 const panel = $('#panel'), pc2 = $('#personCv').getContext('2d'), roiCv = $('#roiCv'), rc2 = roiCv.getContext('2d');
+let stopPreview=null,previewRevision=0;
+function stopOutputTest() {
+  previewRevision++;stopPreview?.();stopPreview=null;
+}
+async function ensureAudio() {
+  if(!phoneOut&&!audioInitialising){
+    audioInitialising=true;
+    try{await setupAudio();audioStartupError='';}
+    catch(error){audioStartupError='Web Audio 시작 실패 · '+error.message;}
+    finally{audioInitialising=false;}
+  }
+}
+async function testOutput(kind) {
+  const status=$('#audioTestStatus');
+  if(state!=='idle'&&!sensorTest){status.textContent='작품 대기 상태에서 출력 확인을 실행하세요.';return;}
+  stopOutputTest();
+  const revision=previewRevision;
+  await ensureAudio();
+  const ctx=kind==='tv'?screenCtx:phoneCtx;
+  if(!ctx||!phoneOut){status.textContent=audioStartupError||'오디오 준비 중';return;}
+  try {
+    await ctx.resume();await applySinks();
+    if(revision!==previewRevision)return;
+    if(kind==='tv'){
+      const gain=RG.speaker.gain,now=ctx.currentTime;
+      gain.setTargetAtTime(Math.max(.12,Math.min(S.ringVol*.35,.6)),now,.01);
+      const stop=()=>{gain.cancelScheduledValues(ctx.currentTime);gain.setTargetAtTime(0,ctx.currentTime,.015);};
+      const timer=setTimeout(()=>{stop();if(revision===previewRevision)status.textContent='TV 출력 시험 완료 · 실제 스피커에서 들렸는지 확인하세요.';},800);
+      stopPreview=()=>{clearTimeout(timer);stop();};
+    }else{
+      if(!VID.final)throw Error('원본 final.mp4를 불러오는 중입니다');
+      const clip=new Audio(VID.final.currentSrc||VID.final.src);
+      let graph=null;
+      if(VSRC.final==='링크(제한)'){
+        clip.volume=.65;await nativeSink(clip,S.phoneSink,'수화기');
+      }else{
+        if(VSRC.final==='링크')clip.crossOrigin='anonymous';
+        graph=new VoiceGraph(ctx,phoneOut);
+        graph.attach(clip,.65);
+      }
+      if(revision!==previewRevision){graph?.detach();return;}
+      let timer;
+      stopPreview=()=>{clearTimeout(timer);clip.pause();graph?.detach();};
+      await clip.play();
+      if(revision!==previewRevision){clip.pause();return;}
+      timer=setTimeout(()=>{
+        const signal=graph?graph.level():null;
+        stopPreview?.();stopPreview=null;
+        status.textContent=signal===0?'수화기 출력 신호 미검출 · 장치와 원본 파일을 확인하세요.':
+          '수화기 출력 시험 완료 · 실제 장치에서 원본 목소리가 들렸는지 확인하세요.';
+      },2650);
+    }
+    status.textContent=(kind==='tv'?'TV':'수화기')+' 출력 시험 재생 중';
+  }catch(error){
+    if(revision===previewRevision){stopOutputTest();status.textContent='출력 시험 실패 · '+error.name+' '+error.message;}
+  }
+}
 function bind(id) { const el = $('#' + id); if (el.type === 'checkbox') { el.checked = S[id]; el.onchange = () => { S[id] = el.checked; save(); }; }
-  else { el.value = S[id]; el.oninput = el.onchange = () => { S[id] = el.tagName === 'SELECT' ? el.value : +el.value; save(); if (id === 'voiceVol' && finalG) finalG.gain.value = S.voiceVol; if (id === 'bgmVol' && bgmG) bgmG.gain.value = S.bgmVol; }; } }
-['minSize', 'liftThr', 'earDist', 'ringTimeout', 'weirdSec', 'offSec', 'endAt', 'noiseAmt', 'ringVol', 'voiceVol', 'weirdVol', 'ambVol', 'bgmVol', 'voiceBoth', 'liftMode', 'ringOut', 'hook'].forEach(bind);
+  else { el.value = S[id]; el.oninput = el.onchange = () => { S[id] = el.tagName === 'SELECT' ? el.value : +el.value; save();
+    if(id==='voiceVol'){if(finalG)finalG.gain.value=voiceFallback?0:S.voiceVol;else if(VID.final)VID.final.volume=Math.min(1,S.voiceVol);if(voiceFallback)voiceFallback.volume=Math.min(1,S.voiceVol);}
+    if(id==='bgmVol'&&bgmG)bgmG.gain.value=S.bgmVol;
+    if(['liftMode','holdMs','earDist','liftThr'].includes(id))sensors.decision.reset();
+  }; } }
+['minSize', 'liftThr', 'earDist', 'holdMs', 'ringTimeout', 'weirdSec', 'offSec', 'endAt', 'noiseAmt', 'ringVol', 'voiceVol', 'weirdVol', 'ambVol', 'bgmVol', 'voiceBoth', 'liftMode', 'ringOut', 'hook'].forEach(bind);
+$('#cameraMode').value=S.cameraMode;
+$('#cameraMode').onchange=e=>{S.cameraMode=e.target.value;save();void setupCams();};
+$('#reconnectCameras').onclick=()=>void setupCams();
 $('#selPersonCam').onchange = e => { S.personCam = e.target.value; save(); setupCams(); };
 $('#selPhoneCam').onchange = e => { S.phoneCam = e.target.value; save(); setupCams(); };
-$('#selScreenSink').onchange = e => { S.screenSink = e.target.value; save(); applySinks(); };
-$('#selPhoneSink').onchange = e => { S.phoneSink = e.target.value; save(); applySinks(); };
-$('#btnBase').onclick = captureBaseline;
+for(const [selector,key] of [['#selScreenSink','screenSink'],['#selPhoneSink','phoneSink']]){
+  $(selector).onchange=async event=>{
+    try{
+      const selection=event.target.value;
+      S[key]=selection===REQUEST_OUTPUT?(await navigator.mediaDevices.selectAudioOutput()).deviceId:selection;
+      save();await listDevices();await applySinks();
+    }catch(error){event.target.value=S[key];voiceError='오디오 장치 권한 요청 실패 · '+error.name;}
+  };
+}
+function capturePhone(kind) {
+  if(state!=='idle'&&!sensorTest){sensors.clearCapture('작품 대기 또는 카메라 감지 테스트에서 보정하세요.');return;}
+  sensors.capture(kind,performance.now());
+}
+$('#btnBase').onclick=()=>capturePhone('down');
+$('#btnRaised').onclick=()=>capturePhone('up');
+$('#exportCalibration').onclick=()=>{
+  if(!S.phoneProfile){sensors.clearCapture('내보낼 보정값이 없습니다.');return;}
+  const blob=new Blob([JSON.stringify(S.phoneProfile,null,2)],{type:'application/json'});
+  const url=URL.createObjectURL(blob);
+  const link=document.createElement('a');link.href=url;link.download='jangsan-phone-calibration.json';link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+$('#importCalibration').onchange=async event=>{
+  const input=event.target;
+  try{
+    const file=input.files[0];
+    if(!file)return;
+    if(file.size>32000)throw Error('보정 파일 크기가 맞지 않습니다');
+    const profile=normalizeProfile(JSON.parse(await file.text()));
+    if(!profile)throw Error('유효한 장산범 보정 파일이 아닙니다');
+    S.roi=profile.roi;S.phoneProfile=profile;save();sensors.phoneTracker.reset();sensors.decision.reset();
+    sensors.clearCapture(sensors.profile?'보정값 불러오기 완료':'불러온 장치나 해상도가 다릅니다 · 현재 전화기를 보정하세요.');
+  }catch(error){sensors.clearCapture(error.message);}
+  finally{input.value='';}
+};
+$('#testTv').onclick=()=>void testOutput('tv');
+$('#testAux').onclick=()=>void testOutput('aux');
+function setSensorTest(enabled){
+  reset();sensorTest=enabled;
+  $('#testSensors').setAttribute('aria-pressed',String(enabled));
+  $('#testSensors').textContent=enabled?'카메라 감지 테스트 종료':'카메라 감지 테스트';
+}
+function testFinal(){
+  if(sensorTest)setSensorTest(false);
+  p=dispP=1;goWeird();
+}
+$('#testSensors').onclick=()=>setSensorTest(!sensorTest);
 $('#tPerson').onclick = () => forcePerson = !forcePerson;
 $('#tLift').onclick = () => keyLift = !keyLift;
-$('#tFinal').onclick = () => { p = dispP = 1; goWeird(); };
+$('#tFinal').onclick = testFinal;
 $('#tReset').onclick = reset;
 $('#tRing').onclick = () => { if (ringing) ringStop(); else { ringStart(); setTimeout(() => { if (state !== 'ring') ringStop(); }, 6500); } };
 let drag = null;
 roiCv.onpointerdown = e => { const r = roiCv.getBoundingClientRect(); drag = { x:(e.clientX - r.left)/r.width, y:(e.clientY - r.top)/r.height }; roiCv.setPointerCapture(e.pointerId); };
 roiCv.onpointermove = e => { if (!drag) return; const r = roiCv.getBoundingClientRect(), x = clamp((e.clientX - r.left)/r.width), y = clamp((e.clientY - r.top)/r.height);
-  S.roi = { x:Math.min(drag.x, x), y:Math.min(drag.y, y), w:Math.max(.02, Math.abs(x - drag.x)), h:Math.max(.02, Math.abs(y - drag.y)) }; };
-roiCv.onpointerup = () => { if (drag) { drag = null; save(); captureBaseline(); } };
+  S.roi=normalizeRoi({x:Math.min(drag.x,x),y:Math.min(drag.y,y),w:Math.abs(x-drag.x),h:Math.abs(y-drag.y)}); };
+const finishDrag=()=>{if(drag){drag=null;save();sensors.phoneTracker.reset();sensors.decision.reset();sensors.clearCapture('영역 변경 · 내려놓음과 들어 올림을 다시 저장하세요.');}};
+roiCv.onpointerup=finishDrag;roiCv.onpointercancel=finishDrag;
+const percent=value=>Math.round(value*100)+'%';
+const lightLabel=light=>light?`밝기 ${Math.round(light.brightness)} / 255 · 대비 ${Math.round(light.contrast)}`:'영상 없음';
+const outputLabel=(route,context)=>route?`${outputNames.get(route.actual)||'기본 출력'} · ${route.message} · ${context.state==='running'?'재생 가능':context.state}`:'오디오 그래프 대기';
+function voiceStatus(){
+  if(synthVoiceStop)return '기존 대체 소리 재생';
+  if(!VID.final)return '원본 파일 대기';
+  if(S.voiceVol===0)return '수화기 목소리 볼륨 0';
+  if(voiceFallback&&!voiceFallback.paused)return '원본 음성 직접 출력';
+  if(!voiceRun)return '재생 대기';
+  if(voiceRun.video.paused)return '재생 대기 또는 멈춤';
+  if(finalG)return `원본 재생 ${voiceRun.video.currentTime.toFixed(1)}초 · 신호 ${voiceGraph.level()>.0005?'있음':'조용함'}`;
+  return '원본 재생 · 브라우저 직접 출력';
+}
 function drawPanel() {
   if (!panel.classList.contains('on')) return;
-  if (vPerson.readyState >= 2) { pc2.drawImage(vPerson, 0, 0, 320, 240);
-    for (const lm of lastLm) lm.forEach((q, i) => { pc2.fillStyle = [7, 8].includes(i) ? '#ff0' : [15, 16, 19, 20].includes(i) ? (gestureLift ? '#f55' : '#0ff') : '#4f9'; pc2.fillRect(q.x*320 - 2, q.y*240 - 2, 4, 4); }); }
-  if (vPhone.readyState >= 2) { rc2.drawImage(vPhone, 0, 0, 320, 240); rc2.strokeStyle = roiLift ? '#f55' : '#4f9'; rc2.lineWidth = 2; rc2.strokeRect(S.roi.x*320, S.roi.y*240, S.roi.w*320, S.roi.h*240); }
-  $('#diffBar').style.width = clamp(diff/60)*100 + '%'; $('#thrMark').style.left = clamp(S.liftThr/60)*100 + '%';
-  const vids = Object.keys(VID).map(k => VID[k] ? k : '-').join(' ');
+  const now=performance.now(),person=sensors.person,phone=sensors.phone,hand=person.gesture,light=sensors.lighting??{};
+  pc2.clearRect(0,0,320,240);rc2.clearRect(0,0,320,240);
+  if (light.person&&vPerson.readyState >= 2) {
+    pc2.drawImage(vPerson, 0, 0, 320, 240);
+    person.landmarks?.forEach((q,i)=>{
+      if((q.visibility??1)<.40)return;
+      pc2.fillStyle=[7,8].includes(i)?'#ff0':[15,16,19,20].includes(i)?(hand.since!==null?'#f55':'#0ff'):'#4f9';
+      pc2.fillRect(q.x*320-2,q.y*240-2,4,4);
+    });
+  }
+  if (light.phone&&vPhone.readyState >= 2) {
+    rc2.drawImage(vPhone,0,0,320,240);rc2.strokeStyle=phone.state==='up'?'#f55':phone.state==='down'?'#4f9':'#fa8';
+    rc2.lineWidth=2;rc2.strokeRect(S.roi.x*320,S.roi.y*240,S.roi.w*320,S.roi.h*240);
+  }
+  $('#diffBar').style.width=clamp(phone.change/60)*100+'%';$('#thrMark').style.left=clamp(S.liftThr/60)*100+'%';
+  $('#holdValue').textContent=S.holdMs+' ms';
+  $('#calibrationStatus').textContent=sensors.profileStatus+' · '+sensors.calibrationMessage;
+  const reason=keyLift?'L 강제 입력':hookLift()?'후크 입력':sensors.result.reason;
+  const errors=[deviceWarning,storageWarning,sensorError,sensors.lastPoseError,audioStartupError,voiceError].filter(Boolean);
   $('#stat').textContent =
-`상태      ${state}   진행 ${(p*100).toFixed(0)}%  (클립 ${ai + 1})
-사람      ${present ? '있음' : '없음'}${forcePerson ? ' (강제)' : ''}   크기 ${personSize.toFixed(2)}  [${poseMsg}]
-수화기    ${lifted() ? '들림' : '내려놓음'}  손-귀 ${gestureLift ? 'O' : '-'}  영역 ${roiLift ? 'O' : '-'}${keyLift ? '  키 O' : ''}  영역변화 ${diff.toFixed(0)}%  후크 ${hookLift() ? 'O' : '-'}
-영상      ${Object.keys(VID).map(k => VID[k] ? k + '(' + VSRC[k] + ')' : k + ' 없음').join(' ')}
-소리      배경음 ${bgmSrc ? 'O' : '없음'} · 벨 ${ringBuf ? '파일' : '내장'} · 이상한소리 ${weirdBuf ? '파일' : '내장'} · 목소리 ${VID.final ? 'final.mp4' : '내장'}
-색보정    ${gradeOK ? '픽셀(정상)' : 'CSS 대체 — start.bat으로 열면 더 비슷해짐'}`;
+`장면 ${sensorTest?'카메라 시험 · 투사 시작 차단':state} · 진행 ${percent(p)} (클립 ${ai+1})
+관객 카메라 ${sensors.cameras.status(0,now)} · ${lightLabel(light.person)}
+전화기 카메라 ${sensors.cameras.status(1,now)} · ${lightLabel(light.phone)}
+관객 ${person.detected?'감지':present?'이탈 확인 중':'확인 대기'}${forcePerson?' (강제)':''} · ${person.count}명 · 신뢰도 ${percent(person.confidence)} · 크기 ${person.size.toFixed(2)}
+${sensors.poseMessage}
+거치대 ${phone.state==='up'?'들림':phone.state==='down'?'놓임':'미확정'} · 변화 ${phone.change.toFixed(0)}% · 신뢰도 ${percent(phone.confidence)}
+${lightLabel(light.roi)} · ${phone.reason}
+손과 귀 신뢰도 ${percent(hand.confidence)} · ${hand.reason}
+판정 ${liftModes[S.liftMode]} · ${lifted()?'들림 확인':'대기'}${sensors.result.path?' · '+sensors.result.path:''}
+${reason}
+전화벨 ${ringing?'재생 중 · '+(ringClip?'파일':'내장'):'정지'} · 목소리 ${voiceStatus()}
+TV ${outputLabel(screenRoute,screenCtx)}
+수화기 ${outputLabel(phoneRoute,phoneCtx)}
+오류 ${errors.length?errors.join(' / '):'없음'}`;
 }
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
@@ -596,7 +855,7 @@ addEventListener('keydown', e => {
   else if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
   else if (k === 'p') forcePerson = !forcePerson;
   else if (k === 'l') keyLift = !keyLift;
-  else if (k === 'e') { p = dispP = 1; goWeird(); }
+  else if (k === 'e') testFinal();
   else if (k === 'r') reset();
 });
 
@@ -605,7 +864,16 @@ let last = performance.now(), lastDet = 0;
 function frame(now) {
   const dt = Math.min(.1, (now - last)/1000); last = now; const t = now/1000;
   pollPad(); const hs = $('#hookStat'); if (hs) hs.textContent = S.hook === 'off' ? '사용 안 함' : !hookSeen ? '신호 없음 (스위치 연결 확인)' : (hookPressed() ? '눌림' : '떨어짐') + ' → ' + (hookLift() ? '들었음' : '내려놓음');
-  if (now - lastDet > 80) { lastDet = now; try { detectPerson(now); detectLift(now); } catch (e) { console.warn(e); } }
+  if(now-lastDet>80){
+    lastDet=now;
+    try{
+      if(sensorTest&&sensors.result.confirmed&&sensors.phone.state==='down'&&sensors.person.gesture.since===null)sensors.decision.reset();
+      const scanPose=sensorTest||!['weird','final','off','dark'].includes(state);
+      sensors.tick(now,{active:!drag&&(sensorTest||state==='ring'),locked:state==='ring',present:sensorTest||present,scanPose});
+      sensorError='';
+    }catch(error){sensorError='카메라 분석 중단 · '+error.message;sensors.decision.reset();sensors.result={confirmed:false,path:'',reason:'카메라 분석 오류'};sensors.person.detected=false;}
+    inspectVoice(now);
+  }
   update(dt, now); ringTick();
   const n = noiseLevel(t);
   if (state === 'dark') renderBlack();
@@ -631,12 +899,22 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-let started = false;
-async function start() {
-  if (started) return; started = true; $('#start').style.display = 'none';
-  await setupAudio(); await setupCams(); await listDevices(); await applySinks(); initPose();
+let started=false,deviceTimer;
+function start() {
+  if(started)return;
+  started=true;$('#start').style.display='none';
+  void ensureAudio();void setupCams();void initPose();
   requestAnimationFrame(frame);
 }
+$('#testSensors').addEventListener('keydown',event=>event.stopPropagation());
+navigator.mediaDevices?.addEventListener('devicechange',()=>{
+  clearTimeout(deviceTimer);
+  deviceTimer=setTimeout(async()=>{
+    if(sensors.cameras.feeds.some(feed=>feed.source&&feed.source.readyState==='ended'))await setupCams();
+    else await listDevices();
+    await applySinks();
+  },300);
+});
 $('#start').onclick = start;
 try { const c = new AudioContext(); if (c.state === 'running') start(); c.close(); } catch (e) {}
 </script>
