@@ -97,5 +97,14 @@
     "input": "카메라 · 수화기",
     "entry": "works/jangsan/index.html",
     "standalone": true
+  },
+  {
+    "id": "faceless",
+    "title": "낯 FACELESS · 달걀귀신",
+    "tagline": "가까이 가면, 텅 빈 얼굴에 당신의 낯이 떠오른다.",
+    "description": "다가선 관객의 얼굴이 달걀귀신에게 서서히 나타납니다. H 키로 관리자 패널을 열어 웹캠을 시작하세요.",
+    "input": "카메라 · 얼굴과 표정",
+    "entry": "works/faceless/index.html",
+    "standalone": true
   }
 ]
