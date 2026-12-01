@@ -4,6 +4,8 @@ import {test} from 'node:test';
 import vm from 'node:vm';
 import {ExhibitionCamera} from '../site/works/wedding/yahan-photo-studio/camera.mjs';
 import {allowAutomatic,composition,displayDefaults,OutputRegistry,stageSize} from '../site/works/wedding/yahan-photo-studio/output.mjs';
+import {actorFrames,PreviewClock,previewFrame,previewSchedule,studioTiming} from '../site/works/wedding/yahan-photo-studio/studio-timeline.mjs';
+import {portableStudioSettings} from '../site/works/wedding/yahan-photo-studio/director.mjs';
 import {CalibrationCapture, measurePeople, SAMPLE_W, SAMPLE_H, SeatingMonitor} from '../site/works/wedding/yahan-photo-studio/seating.mjs';
 import {loadSettings, loadTurn, normalizeSettings, settingsKey} from '../site/works/wedding/yahan-photo-studio/settings.mjs';
 
@@ -201,13 +203,45 @@ test('legacy storage cannot enable automatic download and keeps settings after r
 test('timing adjustments preserve default cues, count spacing and reveal-to-shutter interval',async()=>{
   const html=await readFile(new URL('../site/works/wedding/yahan-photo-studio/index.html',import.meta.url),'utf8');
   const code=html.match(/const T = \{\};[\s\S]+?\ncomputeT\(\);/)[0];
-  const get=cfg=>JSON.parse(vm.runInNewContext(`${code}\nJSON.stringify(T)`,{CFG:normalizeSettings(cfg)}));
+  const get=cfg=>JSON.parse(vm.runInNewContext(`${code}\nJSON.stringify(T)`,{CFG:normalizeSettings(cfg),studioTiming}));
   assert.deepEqual(get({}),{appear:1,appearEnd:2.2,walk:2.6,walkEnd:7.4,announce:8,c3:10.5,c2:11.5,c1:12.5,shot:13.5,beat:1});
   const edit=get({lead:11,beat:1.6});
   assert.ok(Math.abs(edit.c2-edit.c3-1.6)<1e-9 && Math.abs(edit.c1-edit.c2-1.6)<1e-9);
   assert.equal(edit.shot-edit.c1,1);
   assert.match(html,/function downloadPhoto\(event\)\{\s+if\(!event.isTrusted/);
   assert.doesNotMatch(html.match(/function takePhoto\(\)\{[\s\S]+?\n\}/)[0],/\.click|\.toBlob/);
+});
+
+test('director player follows the photo studio cues, seeks, pauses and loops independently',()=>{
+  const schedule=previewSchedule(normalizeSettings({}));
+  assert.deepEqual(schedule.ranges.map(p=>p.key),['seat','music','appear','walk','announce','c3','c2','c1','shot','result','leave']);
+  const reveal=schedule.ranges.find(p=>p.key==='c1').start;
+  const clock=new PreviewClock(schedule);
+  clock.seek(reveal); assert.equal(previewFrame(schedule,clock.position).count,1);
+  clock.step(1); assert.equal(previewFrame(schedule,clock.position).phase.key,'shot');
+  clock.play(0); clock.pause(500); assert.equal(previewFrame(schedule,clock.position).phase.key,'result');
+  const stopped=clock.position; clock.tick(3000,true); assert.equal(clock.position,stopped);
+  clock.seek(schedule.total-.25); clock.play(0); clock.tick(500,true); assert.ok(Math.abs(clock.position-.25)<1e-8);
+  clock.stop(); assert.equal(clock.state,'idle');
+});
+
+test('default actor geometry retains both original anchors, with independent layout adjustments',()=>{
+  const cfg=normalizeSettings({}); const t=studioTiming(cfg), width=1280,height=720;
+  const pose={cx:640,sw:140,top:200};
+  const frames=actorFrames(t,width,height,pose,t.announce,null,cfg.actorLayout,false);
+  const h=height*1.02-(pose.top-pose.sw*.5), gap=pose.sw*.75+h*.46*.42;
+  assert.ok(Math.abs(frames[0].x-(pose.cx-gap))<1e-7 && Math.abs(frames[1].x-(pose.cx+gap))<1e-7);
+  assert.equal(frames[0].h,h);
+  const edit=normalizeSettings({actorLayout:{groom:{x:10,scale:110}},swapActors:true});
+  const moved=actorFrames(t,width,height,pose,t.announce,null,edit.actorLayout,edit.swapActors);
+  assert.ok(Math.abs(moved[0].x-(frames[1].x+128))<1e-7);
+  assert.equal(moved[1].x,frames[0].x);
+});
+
+test('portable director profiles keep display and placement settings without camera IDs or private calibration',()=>{
+  const data=portableStudioSettings({cam:'camera-local',calibration:{key:'camera-samples'},actorLayout:{bride:{y:8}},stageFormat:'wide'});
+  assert.equal(data.cam,''); assert.equal(data.calibration,null);
+  assert.equal(data.actorLayout.bride.y,8); assert.equal(data.stageFormat,'wide');
 });
 
 test('camera discards late streams and recovers from a missing or stalled frame',async()=>{

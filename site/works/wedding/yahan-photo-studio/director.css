@@ -1,0 +1,87 @@
+/* 운영 화면은 빈자리의 혼례와 같은 작업 순서와 시각 기준을 사용한다. */
+html.studio-layout{height:auto;min-height:100%;overflow:auto;color-scheme:dark;scroll-padding-top:4rem}
+.studio-operating{--bg:#111312;--plate:#191c1b;--border:#333a35;--text:#f1eee7;--muted:#b2b9b2;--accent:#d9b377;
+  min-height:100vh;height:auto;overflow:visible;background:var(--bg);color:var(--text);font:16px/1.48 "Segoe UI","Malgun Gothic",system-ui,sans-serif}
+#desk{max-width:1220px;margin:0 auto;padding:2.5rem clamp(1rem,4vw,3.25rem) 3rem;box-sizing:border-box}
+#desk [hidden]{display:none!important}
+#desk :is(h1,h2,p){margin:0}
+#desk h1{font-size:clamp(2.05rem,4vw,3.2rem);letter-spacing:-.055em;line-height:1.12}
+#desk h2{font-size:1.22rem;letter-spacing:-.035em}
+#desk .masthead,#desk .section-head,#desk .row{display:flex;align-items:center;flex-wrap:wrap;gap:.55rem}
+#desk .masthead,#desk .section-head{justify-content:space-between}
+#desk .masthead{padding-bottom:1.4rem;border-bottom:1px solid var(--border);margin-bottom:1.2rem}
+#desk .eyebrow{color:var(--accent);font-size:.84rem;margin-bottom:.45rem;font-weight:700}
+#desk .director-nav{position:sticky;top:0;z-index:5;display:flex;gap:.35rem .55rem;flex-wrap:wrap;margin-bottom:1rem;padding:.55rem 0;background:var(--bg);border-bottom:1px solid var(--border)}
+#desk .director-nav a{color:var(--muted);font-size:.83rem;text-decoration:none;padding:.35rem .48rem;border-radius:4px;white-space:nowrap}
+#desk .director-nav a:hover,#desk .director-nav a:focus-visible{background:var(--plate);color:var(--text)}
+#deskGrid{display:grid;grid-template-columns:minmax(0,1.24fr) minmax(0,1fr);gap:1rem;align-items:start}
+#desk .stack{display:grid;gap:1rem;min-width:0}
+#desk .bottom{grid-column:1/-1}
+#desk .plate,.studio-operating #desk #panel{display:grid;gap:.85rem;padding:clamp(.85rem,2vw,1.3rem);min-width:0;border:1px solid var(--border);
+  border-radius:12px;background:var(--plate);box-sizing:border-box}
+.studio-operating #desk #panel{position:static;width:auto;max-width:none;max-height:none;overflow:visible;font:inherit;color:inherit;z-index:auto}
+#desk .badge{border:1px solid var(--border);border-radius:99px;padding:.28rem .62rem;color:var(--muted);font-size:.85rem;white-space:nowrap}
+#desk .badge[data-live=true]{color:#d9e8c0;border-color:#617153;background:#253222}
+#desk .badge[data-blackout=true]{color:#ffa99f;border-color:#87554a}
+#desk .muted{color:var(--muted);font-size:.86rem;overflow-wrap:anywhere}
+#desk a.muted{color:var(--accent);justify-self:start}
+#desk :is(label,dt){color:var(--muted);font-size:.86rem}
+#desk .field-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem}
+#desk .field-grid label,#desk .actor-field{display:grid;gap:.32rem;align-items:start;min-width:0}
+#desk .row label{display:inline-flex;align-items:center;gap:.4rem;margin:0}
+#desk :is(button,select,input[type=number],input[type=text]){font:inherit;font-size:.88rem;border:1px solid #465048;background:#242a26;color:var(--text);padding:.52rem .68rem;border-radius:6px;min-height:2.35rem;box-sizing:border-box}
+#desk button{cursor:pointer;font-weight:600}
+#desk button:hover{background:#303a32}
+#desk button:disabled{opacity:.48;cursor:default}
+#desk button.primary{background:#ddbd8b;color:#19150e;border-color:#ddbd8b}
+#desk button.blackout,#desk #armOutput[aria-pressed=true]{background:#452823;color:#ffe2db;border-color:#87554a}
+#desk :is(input[type=checkbox],input[type=range],meter){accent-color:var(--accent)}
+#desk :is(button,input,select,summary):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#desk #panel label{margin:0}
+.studio-operating #desk #panel :is(button,select){width:auto;margin:0}
+.studio-operating #desk #panel :is(details button, .field-grid select){width:100%}
+#desk #panel .field-grid select{display:block;width:100%!important}
+#desk #panel input[type=number],#desk #outputDesk input[type=number],#desk .actor-field input[type=number]{width:100%;max-width:7rem}
+#desk details{border-top:1px solid var(--border);padding-top:.7rem;font-size:.87rem}
+#desk summary{color:var(--text);font-weight:650;cursor:pointer}
+#desk details[open]>:not(summary){margin-top:.65rem}
+#desk #cameraFrame,#desk #stageWell{position:relative;aspect-ratio:var(--stage-aspect,16/9);background:#060706;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+#desk #cameraFrame{display:grid;place-items:center;min-height:8rem}
+#desk #cameraFrame #cameraPreview,#desk #stageWell canvas{position:absolute;inset:0;width:100%!important;height:100%!important;margin:0;cursor:default}
+#desk #cameraFrame #cameraPreview.editing{cursor:crosshair}
+#desk #cameraPlaceholder{position:relative;color:var(--muted);font-size:.9rem;text-align:center;padding:1rem;pointer-events:none}
+#desk #cameraSignal{position:absolute;top:.6rem;left:.6rem;z-index:2;padding:.25rem .5rem;color:#ffd5d2;background:#381f20;border-radius:5px;font-size:.81rem;pointer-events:none}
+#desk #cameraSignal[data-live=true]{background:#1e3828;color:#cff9d8}
+#desk #roiBox{position:absolute;border:1px solid var(--accent);pointer-events:none}
+#desk #roiBox button{position:absolute;pointer-events:auto;touch-action:none;border-radius:2px;padding:0;min-height:0}
+#desk #roiMove{inset:0;width:100%!important;background:transparent;border:0;cursor:move}
+#desk #roiResize{width:1rem!important;height:1rem;right:0;bottom:0;background:#ddbd8b;cursor:nwse-resize}
+#desk .metrics,#desk .active-assets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.65rem;margin:0}
+#desk .metrics{border-block:1px solid var(--border);padding:.7rem 0}
+#desk :is(.metrics,.active-assets) dd{margin:.25rem 0 0;font-size:.84rem;overflow-wrap:anywhere}
+#desk .active-assets{grid-template-columns:repeat(2,minmax(0,1fr))}
+#desk meter{width:100%;height:.55rem}
+#desk #stageWell:fullscreen{aspect-ratio:auto;width:100%;height:100%}
+#desk #stageWell:fullscreen canvas{object-fit:contain}
+#desk #stageWell{background:#000}
+#desk #actorOverlay{position:absolute;inset:0;pointer-events:none}
+#desk .actor-handle{position:absolute;transform:translateX(-50%);border:1px dashed #ddbd8b;background:#16161233;color:#fff1d4;
+  pointer-events:auto;touch-action:none;cursor:move;text-align:left;padding:.3rem;min-height:0;overflow:hidden}
+#desk .actor-handle:hover{background:#16161244}
+#desk .actor-resize{position:absolute;transform:translate(-50%,-50%);pointer-events:auto;touch-action:none;width:1rem;height:1rem;min-height:0;
+  padding:0;background:#ddbd8b;border:1px solid #16130c;border-radius:2px;cursor:nwse-resize}
+#desk fieldset{border:1px solid var(--border);min-width:0;margin:0;padding:.65rem;border-radius:6px}
+#desk .actor-field{grid-template-columns:1fr minmax(4rem,6rem);align-items:center;margin:.35rem 0}
+#desk #editActors[aria-pressed=true],#desk button[data-current=true]{background:#564228;border-color:#ac8b57;color:#fff0d1}
+#desk #playerSeek{width:100%;margin:0}
+#desk .phase-links{display:flex;flex-wrap:wrap;gap:.35rem}
+#desk .phase-links button{font-size:.78rem;min-height:1.9rem;padding:.32rem .46rem}
+#desk #timingSettings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.65rem;padding:0;border:0}
+#desk #timingSettings summary{display:none}
+#desk #timingSettings label{display:grid;margin:0}
+#desk #photoSettings button{margin-right:.5rem}
+#desk #eventLog{max-height:11rem;overflow:auto;margin:0;padding-left:1.2rem;color:var(--muted);font-size:.85rem}
+#desk #profileName{max-width:13rem}
+#desk #technical{white-space:pre-line;font-size:.84rem}
+@media(max-width:900px){#deskGrid{grid-template-columns:minmax(0,1fr)} #desk .bottom{grid-column:auto}}
+@media(max-width:530px){#desk #timingSettings,#desk .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}

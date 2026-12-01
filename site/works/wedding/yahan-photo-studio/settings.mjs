@@ -1,14 +1,16 @@
 import {displayDefaults,formats,outputViews} from './output.mjs';
+import {actorDefaults,actors} from './studio-timeline.mjs';
 
 export const settingsKey = 'yahanPhotoStudioCfg';
 export const turnKey = 'yahanPhotoStudioTurn';
 export const defaults = {
-  version: 3, mirror: true, dmin: 3, dmax: 5, lead: 8, beat: 1, show: 20,
+  version: 4, mirror: true, dmin: 3, dmax: 5, lead: 8, beat: 1, show: 20,
   seatHold: .8, exitHold: 2.5, readyDelay: 0, sensitivity: .55, brightness: 100,
   angle: 'front', upperWeight: 1, hipWeight: 1, kneeWeight: 1,
   sepia: true, debug: false, bgComp: true, keepChair: true, cam: '', calibration: null,
   cameraQuality:'auto', outputMode:'single', stageFormat:'standard', stageQuality:'hd',
   displays:Object.fromEntries(outputViews.map(view=>[view,displayDefaults])),
+  actorLayout:Object.fromEntries(actors.map(actor=>[actor,actorDefaults])), swapActors:false,
   personZone: {x: 0, y: 0, w: 1, h: 1}, zone: {x: .30, y: .12, w: .40, h: .80},
   chair: {x: .35, y: .45, w: .30, h: .55},
 };
@@ -47,13 +49,18 @@ function normalizeDisplay(value) {
     brightness:number('brightness',40,160),zoom:number('zoom',70,130),x:number('x',-20,20),y:number('y',-20,20)};
 }
 
+function normalizeActor(value) {
+  return Object.fromEntries(Object.entries({x:[-30,30],y:[-30,30],scale:[50,150],brightness:[35,160]}).map(([key,[min,max]])=>
+    [key,Number.isFinite(value?.[key])?clamp(value[key],min,max):actorDefaults[key]]));
+}
+
 export function normalizeSettings(input) {
   const result = {...defaults};
   for (const [key, [low, high]] of Object.entries(limits)) {
     if (Number.isFinite(input?.[key])) result[key] = clamp(input[key], low, high);
   }
   result.dmax = Math.max(result.dmin, result.dmax);
-  for (const key of ['mirror', 'sepia', 'debug', 'bgComp', 'keepChair']) {
+  for (const key of ['mirror', 'sepia', 'debug', 'bgComp', 'keepChair','swapActors']) {
     if (typeof input?.[key] === 'boolean') result[key] = input[key];
   }
   for (const key of ['zone', 'personZone', 'chair']) result[key] = normalizeRect(input?.[key], defaults[key]);
@@ -64,6 +71,7 @@ export function normalizeSettings(input) {
   if (typeof input?.stageFormat==='string' && Object.hasOwn(formats,input.stageFormat)) result.stageFormat=input.stageFormat;
   if (['low','hd','full'].includes(input?.stageQuality)) result.stageQuality=input.stageQuality;
   result.displays=Object.fromEntries(outputViews.map(view=>[view,normalizeDisplay(input?.displays?.[view])]));
+  result.actorLayout=Object.fromEntries(actors.map(actor=>[actor,normalizeActor(input?.actorLayout?.[actor])]));
   result.calibration = normalizeCalibration(input?.calibration);
   return result;
 }
