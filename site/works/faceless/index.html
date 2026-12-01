@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; media-src 'self' blob:; style-src 'self'; connect-src 'self'">
+<title>낯 — FACELESS</title>
+<link rel="stylesheet" href="exhibition.css">
+</head>
+<body>
+<canvas id="c" width="1920" height="1080" aria-label="낯 FACELESS 전시 화면"></canvas>
+<video id="v" muted playsinline hidden></video>
+<aside id="panel" hidden>
+  <h1>낯 / FACELESS</h1>
+  <p>웹캠 영상은 장치에서 처리하며 저장하지 않습니다.</p>
+  <select id="camera" aria-label="웹캠 선택"><option value="">기본 카메라</option></select>
+  <div>
+    <button id="start">웹캠 시작</button><button id="stop">종료</button>
+    <button id="full">전체 화면</button><button id="reset">초기화</button>
+  </div>
+  <label>캐릭터 이미지 <input id="art" type="file" accept="image/*"></label>
+  <label><input id="guide" type="checkbox"> 얼굴 위치 가이드</label>
+  <div id="settings"></div>
+  <p id="status" role="status">대기 중</p>
+  <small>H 관리자 · R 초기화 · S 카메라 종료</small>
+</aside>
+<script type="module" src="main.mjs"></script>
+</body>
+</html>
