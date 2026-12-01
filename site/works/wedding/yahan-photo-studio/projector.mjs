@@ -36,7 +36,7 @@ function paintFrame(frame,area,selectedView){
   const sw=frame?.video?source.videoWidth:source?.width, sh=frame?.video?source.videoHeight:source?.height;
   if(!sw || !sh || !area.width || !area.height) return;
   const {x,y,width,height}=area, options=frame.options??displayDefaults;
-  const g=composition(selectedView,sw,sh,width,height,options);
+  const g=composition(selectedView,sw,sh,width,height,options,frame.kind==='program');
   ctx.save();
   ctx.beginPath(); ctx.rect(x,y,width,height); ctx.clip(); ctx.translate(x,y);
   ctx.filter=`brightness(${options.brightness}%)`;

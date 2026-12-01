@@ -9,7 +9,7 @@
   야한(夜限) 사진관 (Ghost Wedding Photo)
   neumediaworks × 동명갤러리 귀신실
 
-  [흐름] 의자에 앉음 → 3~5초 후 혼례 음악 → 양옆에서 신랑·신부 등장(얼굴 안 보임) → 앉은 사람 곁으로 걸어옴
+  [흐름] 의자에 앉음 → 3~5초 후 혼례 음악 → 앉은 사람 양옆에서 신랑·신부가 서서히 등장(얼굴 안 보임)
          → "사진 촬영을 시작합니다. 셋, 둘, 하나" → '하나'에서 귀신으로 변신 → 찰칵 → 사진 20초 표시 → 자리 비우면 다음 관람객
 
   [에셋 교체] index.html 옆에 assets 폴더를 만들고 아래 파일을 넣으면 자동으로 교체됩니다 (없으면 내장 그림·합성음 사용)
@@ -103,8 +103,9 @@
         </div>
         <div class="row">
           <button id="playerPrev">이전 단계</button><button id="playerNext">다음 단계</button><button id="playerFullscreen">미리보기 전체 화면</button>
-          <label><input id="playerLoop" type="checkbox"> 반복</label><label><input id="playerSound" type="checkbox"> 혼례 음악</label>
+          <label><input id="playerLoop" type="checkbox"> 반복</label><label><input id="playerSound" type="checkbox" checked> 시연 소리</label>
         </div>
+        <div class="row"><button id="soundCheck" type="button">혼례 음악 3초 듣기</button><output id="studioAudioStatus" class="muted" aria-live="polite"></output></div>
         <div class="section-head"><label for="playerSeek">재생 위치</label><output id="playerTime"></output></div>
         <input id="playerSeek" type="range" min="0" max="1" step=".02" value="0">
         <div id="playerPhases" class="phase-links" aria-label="사진관 연출 단계"></div>
@@ -148,6 +149,7 @@
             <label>상하 % <input id="displayY" type="number" min="-20" max="20" step="1"></label>
           </div>
           <button id="resetDisplay" type="button">선택한 출력 조정 초기화</button>
+          <p class="muted">인물 전신이 들어오도록 작품 화면의 확대와 이동을 자동으로 조정합니다.</p>
         </details>
       </section>
     </div>
@@ -234,6 +236,10 @@
     <canvas id="operatorPhoto" aria-label="최근 촬영 사진" hidden></canvas>
     <button id="operatorDownload" class="sub" disabled>현재 사진 JPG 다운로드</button>
     <button id="clearPhoto" class="sub" disabled>현재 촬영 결과 초기화</button>
+    <div id="qrControls" hidden>
+      <div class="row"><button id="operatorQr" type="button" disabled>관객 사진 QR 발급</button><a id="qrLink" target="_blank" rel="noopener noreferrer" hidden>휴대폰 사진 페이지</a></div>
+      <output id="qrStatus" class="muted" aria-live="polite"></output>
+    </div>
     <small>JPG는 다운로드 버튼을 한 번 눌렀을 때만 저장됩니다.</small>
   </details>
 </div>
@@ -244,8 +250,10 @@ import {clamp, defaults as DEF, loadSettings, loadTurn, normalizeRect, normalize
 import {CalibrationCapture, measurePeople, SAMPLE_W, SAMPLE_H, SeatingMonitor} from "./seating.mjs";
 import {ExhibitionCamera} from "./camera.mjs";
 import {allowAutomatic,demoTitles,demoViews,displayDefaults,OutputRegistry,stageSize} from "./output.mjs";
-import {actorFrames,HOLD_T,PHOTO_FRAME_T,REVEAL_FROM,REVEAL_RATE,studioTiming} from "./studio-timeline.mjs";
+import {actorAspect,actorFrames,HOLD_T,PHOTO_FRAME_T,REVEAL_FROM,REVEAL_RATE,studioTiming} from "./studio-timeline.mjs";
 import {createStudioDirector} from "./director.mjs";
+import {drawWeddingPrint} from "./result-print.mjs";
+import {checkPhotoShare,issuePhotoShare,usesLocalPhotoShare} from "./photo-share.mjs";
 
 /* ---------------- 설정 ---------------- */
 let CFG = loadSettings(localStorage);
@@ -275,6 +283,7 @@ if(splitMode){
   $("#timingControls").append($("#timingSettings"));
   $("#timingSettings").open=true;
   $("#photoControls").append($("#photoSettings"));
+  $("#photoControls").before($("#qrControls"));
   $("#manualScene").append($("#testBtn"));
 }
 let W, H, DPR;
@@ -343,10 +352,11 @@ function hasRevealFrame(v){
   const time=v.requestVideoFrameCallback ? presentedFrame.get(v) : v.currentTime;
   return !v.seeking&&v.readyState>=2&&time>=PHOTO_FRAME_T;
 }
-let weddingReady;
+let weddingReady,weddingSource;
 ["wedding","scare","shutter","v_start","v3","v2","v1"].forEach(k=>{
   const a = new Audio(); a.preload="auto";
   if(k==="wedding"){
+    weddingSource=a;
     weddingReady=new Promise(resolve=>{
       a.addEventListener("canplay",()=>{ A.snd[k]=a; resolve(); },{once:true});
       a.addEventListener("error",()=>resolve(),{once:true});
@@ -364,12 +374,21 @@ async function waitForWeddingMusic(){
 }
 function playFile(k, vol=1){
   const a = A.snd[k]; if(!a) return false;
-  try { a.currentTime=0; a.volume=vol; a.playbackRate=1; a.play().catch(()=>{}); } catch(e){ return false; }
+  try { a.currentTime=0; a.volume=vol; a.playbackRate=1; a.play().catch(reportAudioError); } catch(e){ reportAudioError(e); return false; }
   return true;
 }
 
 /* ---------------- 오디오 (합성 대체음) ---------------- */
 let actx = null, synth = null;
+function audioStatus(message){ $("#studioAudioStatus").textContent=message; }
+function reportAudioError(error){
+  if(error?.name==="AbortError") return;
+  audioStatus(error?.name==="NotAllowedError"?"브라우저가 재생을 막았습니다. ‘혼례 음악 3초 듣기’를 눌러 주세요.":"소리를 재생하지 못했습니다. 탭 음소거와 오디오 출력 장치를 확인하세요.");
+}
+async function prepareStudioAudio(){
+  actx??=new (window.AudioContext||window.webkitAudioContext)();
+  if(actx.state!=="running") await actx.resume();
+}
 const BASE = 311.1; // 황종(E♭4) 근처
 const MEL = [[7,2],[9,1],[7,1],[5,2],[2,1],[5,1],[7,3],[0,1],[2,2],[5,2],[7,2],[9,1],[12,1],[9,2],[7,2],[5,2],[2,1],[0,1],[2,4]];
 function noiseSrc(ac, dur){
@@ -404,7 +423,7 @@ function synthStart(){
   const ac=actx, now=ac.currentTime;
   const out=ac.createGain(), lp=ac.createBiquadFilter();
   out.gain.setValueAtTime(0,now); out.gain.linearRampToValueAtTime(0.55,now+1.2);
-  lp.type="lowpass"; lp.frequency.value=4500; out.connect(lp); lp.connect(ac.destination);
+  lp.type="lowpass"; lp.frequency.value=4500; out.connect(lp); lp.connect(soundDestination());
   const dr=ac.createOscillator(), dg=ac.createGain(); dr.frequency.value=BASE/2; dg.gain.value=0.1;
   dr.connect(dg); dg.connect(out); dr.start();
   const beat=60/66; let next=now+0.3, idx=0, nextDrum=now+0.3, dc=0;
@@ -422,23 +441,51 @@ function synthStop(){
   s.out.gain.cancelScheduledValues(t); s.out.gain.setValueAtTime(s.out.gain.value,t); s.out.gain.linearRampToValueAtTime(0,t+0.8);
   setTimeout(()=>{ try{ s.dr.stop(); s.out.disconnect(); }catch(e){} },1200);
 }
-let musicEl=null, tapeTimer=null;
-function startMusic(){
-  const a=A.snd.wedding;
-  if(a){ musicEl=a; clearInterval(tapeTimer); a.loop=true; a.preservesPitch=true; a.playbackRate=1; a.volume=0.9; a.currentTime=0; a.play().catch(()=>{}); }
-  else if(actx) synthStart();
+let musicEl=null, tailEl=null, tapeTimer=null, soundOwner=null, previewBus=null, sampleTimer=null;
+function soundDestination(){
+  if(soundOwner!=="preview") return actx.destination;
+  if(!previewBus){ previewBus=actx.createGain(); previewBus.connect(actx.destination); }
+  return previewBus;
+}
+function cancelStudioSound(owner){
+  if(soundOwner!==owner) return;
+  soundOwner=null;
+  clearTimeout(sampleTimer); clearInterval(tapeTimer);
+  musicEl?.pause(); tailEl?.pause(); musicEl=null; tailEl=null;
+  for(const clip of Object.values(A.snd)) if(clip!==weddingSource) clip.pause();
+  previewBus?.disconnect(); previewBus=null;
+  synthStop();
+  try{ speechSynthesis.cancel(); }catch{}
+}
+function claimSound(owner){
+  if(soundOwner && soundOwner!==owner) cancelStudioSound(soundOwner);
+  soundOwner=owner;
+}
+function startMusic(offset=0){
+  const a=A.snd.wedding??weddingSource, owner=soundOwner;
+  if(a && !a.error){
+    clearInterval(tapeTimer); tailEl=null; musicEl=a;
+    a.loop=true; a.preservesPitch=true; a.playbackRate=1; a.volume=.9; a.currentTime=offset;
+    return a.play().then(()=>{
+      if(musicEl!==a || soundOwner!==owner) return false;
+      audioStatus("혼례 음악 재생 중"); return true;
+    },error=>{ if(musicEl===a && soundOwner===owner) reportAudioError(error); return false; });
+  }
+  if(actx?.state==="running" && owner!=="test") synthStart();
+  audioStatus("원본 혼례 음악 파일을 읽을 수 없습니다.");
+  return Promise.resolve(false);
 }
 function stopMusic(){ // 테이프가 늘어지듯 멈춤
   if(musicEl){
-    const a=musicEl; musicEl=null; a.preservesPitch=false; let r=1;
+    const a=musicEl; musicEl=null; tailEl=a; a.preservesPitch=false; let r=1;
     clearInterval(tapeTimer);
-    tapeTimer=setInterval(()=>{ r-=0.06; if(r<=0.25){ clearInterval(tapeTimer); a.pause(); a.playbackRate=1; return; } a.playbackRate=r; a.volume=Math.max(0,a.volume-0.05); },40);
+    tapeTimer=setInterval(()=>{ r-=0.06; if(r<=0.25){ clearInterval(tapeTimer); a.pause(); a.playbackRate=1; tailEl=null; return; } a.playbackRate=r; a.volume=Math.max(0,a.volume-0.05); },40);
   }
   synthStop();
 }
 function scareSound(){
   if(playFile("scare")) return; if(!actx) return;
-  const ac=actx,t=ac.currentTime,out=ac.createGain(); out.gain.value=0.9; out.connect(ac.destination);
+  const ac=actx,t=ac.currentTime,out=ac.createGain(); out.gain.value=0.9; out.connect(soundDestination());
   const n=noiseSrc(ac,1.2), hp=ac.createBiquadFilter(), ng=ac.createGain();
   hp.type="highpass"; hp.frequency.value=800; ng.gain.setValueAtTime(0.6,t); ng.gain.exponentialRampToValueAtTime(0.001,t+1.1);
   n.connect(hp); hp.connect(ng); ng.connect(out); n.start(t);
@@ -451,10 +498,10 @@ function scareSound(){
 }
 function shutterSound(){
   if(playFile("shutter")) return; if(!actx) return;
-  const ac=actx,t=ac.currentTime;
+  const ac=actx,t=ac.currentTime,out=soundDestination();
   [0,0.07].forEach(d=>{ const n=noiseSrc(ac,0.05), g=ac.createGain(), bp=ac.createBiquadFilter();
     bp.type="bandpass"; bp.frequency.value=3000; g.gain.setValueAtTime(0.5,t+d); g.gain.exponentialRampToValueAtTime(0.001,t+d+0.05);
-    n.connect(bp); bp.connect(g); g.connect(ac.destination); n.start(t+d); });
+    n.connect(bp); bp.connect(g); g.connect(out); n.start(t+d); });
 }
 
 /* ---------------- 음성 안내 ---------------- */
@@ -465,6 +512,16 @@ function say(fileKey, text, opt={}){
   if(playFile(fileKey)) return;
   try{ const u=new SpeechSynthesisUtterance(text); u.lang="ko-KR"; u.rate=opt.rate??0.95; u.pitch=opt.pitch??1; if(koVoice) u.voice=koVoice;
        speechSynthesis.cancel(); speechSynthesis.speak(u); }catch(e){}
+}
+function playStudioCue(key,offset=0){
+  if(key==="music") return startMusic(offset);
+  if(key==="announce") say("v_start","사진 촬영을 시작합니다.");
+  else if(key==="c3") say("v3","셋");
+  else if(key==="c2") say("v2","둘");
+  else if(key==="c1"){
+    stopMusic(); scareSound(); say("v1","하나...",{rate:.55,pitch:.1});
+    audioStatus("얼굴 공개 · 효과음");
+  }else if(key==="shot"){ shutterSound(); audioStatus("셔터음"); }
 }
 
 /* ---------------- 카메라 + 포즈 ---------------- */
@@ -641,27 +698,32 @@ let state=monitor.locked?S.COOL:S.IDLE, stateT=0, delay=rnd(CFG.dmin,CFG.dmax), 
 let cueIdx=0, count=0, ghostT=-1, flash=0, capturePending=false;
 let sceneActors=CFG.actorLayout, sceneSwap=CFG.swapActors;
 const P={ cx:0, sw:0, top:0, init:false };
+let entranceAnchor=P;
 const photo=document.createElement("canvas"), pctx=photo.getContext("2d");
 let photoReady=false, photoId=0, downloadState="new", savedAt=null;
+let qrAvailable=false, qrPending=false, issuedPhoto=null, qrExpiryTimer=null;
 
 function setState(s,now){ state=s; stateT=now; syncPhoto(); director?.record(["관객 대기","연출 시작","촬영 결과 표시","관객 퇴장 대기"][s]); }
 const CUES=[
-  { k:null,      f:()=>startMusic() },
-  { k:"announce",f:()=>say("v_start","사진 촬영을 시작합니다.") },
-  { k:"c3",      f:()=>{ count=3; say("v3","셋"); } },
-  { k:"c2",      f:()=>{ count=2; say("v2","둘"); } },
-  { k:"c1",      f:(now)=>{ count=1; ghostT=now; vidReveal(); stopMusic(); scareSound(); say("v1","하나...",{rate:0.55,pitch:0.1}); } },
+  { k:null,      f:()=>void playStudioCue("music") },
+  { k:"announce",f:()=>playStudioCue("announce") },
+  { k:"c3",      f:()=>{ count=3; playStudioCue("c3"); } },
+  { k:"c2",      f:()=>{ count=2; playStudioCue("c2"); } },
+  { k:"c1",      f:(now)=>{ count=1; ghostT=now; vidReveal(); playStudioCue("c1"); } },
   { k:"shot",    f:()=>{ count=0; capturePending=true; } },
 ];
 function startSeq(now){
   if(!started || state===S.SEQ || state===S.SHOW) return;
+  claimSound("live");
   if(!P.init){ P.cx=W/2; P.sw=W*0.12; P.top=H*0.3; P.init=true; }
+  entranceAnchor={cx:P.cx,sw:P.sw,top:P.top};
   computeT(); showSeconds=CFG.show; sceneActors=CFG.actorLayout; sceneSwap=CFG.swapActors;
   monitor.lock(); storeTurn(); clearResult();
   cueIdx=0; count=0; ghostT=-1; capturePending=false; vidHold(); setState(S.SEQ,now);
 }
 function resetAll(now){
-  vidHold(); stopMusic(); try{speechSynthesis.cancel();}catch(e){}
+  vidHold();
+  if(soundOwner==="live") { stopMusic(); try{speechSynthesis.cancel();}catch(e){} }
   count=0; ghostT=-1; capturePending=false; flash=0; P.init=false;
   monitor.resetWindows(); delay=rnd(CFG.dmin,CFG.dmax);
   setState(monitor.locked?S.COOL:S.IDLE,now);
@@ -782,13 +844,15 @@ function drawFig(kind,x,top,h,ghost,alpha,now,flick,steady,ctx,media,brightness)
     // 디코딩이 잠깐 늦어도 마지막 프레임을 유지(캐시)
     if(!vid._c){ vid._c=document.createElement("canvas"); vid._c.width=400; vid._c.height=720; vid._cx=vid._c.getContext("2d"); vid._ok=false; }
     if(vid.readyState>=2){ vid._cx.clearRect(0,0,400,720); vid._cx.drawImage(vid,0,0,400,720); vid._ok=true; }
-    // 영상 프레임: 400x720, 인물은 세로 6~696px
-    const dh=h*720/690, dw=dh*400/720, br=ghost?1:1+Math.sin(t*1.2+(kind==="bride"?1.3:0))*0.002;
+    const dw=h*actorAspect, br=ghost||alpha<1?1:1+Math.sin(t*1.2+(kind==="bride"?1.3:0))*0.002;
     ctx.translate(x, top+h); ctx.scale(1,br);
     if(ghost && flick) ctx.globalAlpha=alpha*(0.45+Math.random()*0.55);
-    if(still||vid._ok) ctx.drawImage(still||vid._c,-dw/2,-h-dh*6/720,dw,dh);
+    if(still||vid._ok) ctx.drawImage(still||vid._c,-dw/2,-h,dw,h);
   }
-  else if(im){ const w=h*im.width/im.height; ctx.drawImage(im,x-w/2,top,w,h); }
+  else if(im){
+    const scale=Math.min(h/im.height,h*actorAspect/im.width), w=im.width*scale, height=im.height*scale;
+    ctx.drawImage(im,x-w/2,top+h-height,w,height);
+  }
   else { ctx.translate(x,top); ctx.scale(h,h); (kind==="groom"?groomShape:brideShape)(ctx,ghost,t); }
   ctx.restore();
 }
@@ -815,7 +879,10 @@ function paintActors(target,media,frames,now,gt,steady){
 }
 function drawCharacters(now,t,ghost,steady){
   const gt=ghost?(now-ghostT)/1000:null;
-  paintActors(ctx,VID,actorFrames(T,W,H,P,t,gt,sceneActors,sceneSwap),now,gt,steady);
+  const follow=clamp((t-T.appearEnd)/1.2,0,1);
+  const transition=follow*follow*(3-2*follow);
+  const anchor={cx:lerp(entranceAnchor.cx,P.cx,transition),sw:lerp(entranceAnchor.sw,P.sw,transition),top:lerp(entranceAnchor.top,P.top,transition)};
+  paintActors(ctx,VID,actorFrames(T,W,H,anchor,t,gt,sceneActors,sceneSwap,splitMode && CFG.outputMode==="pair"),now,gt,steady);
 }
 function glitch(n,target=ctx,source=cv,width=W,height=H,pixelRatio=DPR){
   const scale=height/H;
@@ -841,11 +908,34 @@ function syncPhoto(){
   button.textContent=downloadState==="done"?"사진 다운로드 완료":downloadState==="pending"?"사진 저장 준비 중…":"사진 JPG 다운로드";
   operator.textContent=downloadState==="done"?"현재 사진 다운로드 완료":"현재 사진 JPG 다운로드";
   $("#viewResult").disabled=$("#clearPhoto").disabled=!photoReady;
+  $("#operatorQr").disabled=!qrAvailable || !photoReady || qrPending || Boolean(issuedPhoto);
+  const link=$("#qrLink"); link.hidden=!issuedPhoto;
+  if(issuedPhoto) link.href=issuedPhoto.url; else link.removeAttribute("href");
 }
 function clearResult(){
   photoId++; photoReady=false; savedAt=null; photo.width=1; photo.height=1;
+  clearTimeout(qrExpiryTimer);
+  qrPending=false; issuedPhoto=null;
+  if(qrAvailable) $("#qrStatus").textContent="촬영 뒤 QR을 발급하면 관객이 같은 Wi-Fi에서 사진을 저장할 수 있습니다.";
   const preview=$("#operatorPhoto"); preview.hidden=true; preview.width=1; preview.height=1;
   syncPhoto();
+}
+async function generatePhotoQR(event){
+  if(!event.isTrusted || !qrAvailable || !photoReady || qrPending || issuedPhoto) return;
+  const id=photoId, status=$("#qrStatus");
+  qrPending=true; status.textContent="현재 사진의 QR을 만들고 있습니다…"; syncPhoto();
+  try{
+    const share=await issuePhotoShare(photo,()=>id===photoId);
+    if(!share || id!==photoId) return;
+    issuedPhoto=share;
+    if(state===S.SHOW) showSeconds=Math.max(showSeconds,(performance.now()-stateT)/1000+12);
+    status.textContent="사진 QR을 발급했습니다. 같은 Wi-Fi에서 10분 안에 저장할 수 있습니다.";
+    qrExpiryTimer=setTimeout(()=>{
+      if(id!==photoId) return;
+      issuedPhoto=null; status.textContent="사진 QR이 만료됐습니다."; syncPhoto();
+    },Math.max(0,share.expiresAt-Date.now()));
+  }catch(error){ if(id===photoId) status.textContent=error.message||"사진 QR을 만들 수 없습니다."; }
+  finally{ if(id===photoId){ qrPending=false; syncPhoto(); } }
 }
 function downloadPhoto(event){
   if(!event.isTrusted || !photoReady || downloadState!=="new") return;
@@ -873,21 +963,8 @@ function paintCountdown(target,width,height,t,timing,digit){
   centerText(String(digit),height*.42,Math.min(width,height)*(.28-ct*.06),color,digit===1?"#f00":"#000",target,width);
 }
 function drawShow(now){
-  drawResult(ctx,W,H,photoReady?photo:null,Math.max(0,Math.ceil(showSeconds-(now-stateT)/1000)));
-}
-function drawResult(ctx,W,H,photo,remain){
-  ctx.fillStyle="#0a0605"; ctx.fillRect(0,0,W,H);
-  if(!photo) return;
-  const maxW=W*0.8, maxH=H*0.72, ar=W/H; let pw=maxW, ph=pw/ar; if(ph>maxH){ ph=maxH; pw=ph*ar; }
-  const pad=Math.min(W,H)*0.02, x=(W-pw)/2, y=H*0.06;
-  ctx.fillStyle="#efe6d2"; ctx.fillRect(x-pad,y-pad,pw+pad*2,ph+pad*4.2);
-  ctx.drawImage(photo,x,y,pw,ph);
-  ctx.save(); ctx.font=`600 ${Math.round(pad*1.3)}px "Noto Serif KR",serif`; ctx.fillStyle="#3a2a1a"; ctx.textAlign="center"; ctx.textBaseline="middle";
-  ctx.fillText("야한(夜限) 사진관 — 동명갤러리 귀신실", W/2, y+ph+pad*1.6); ctx.restore();
-  const s=Math.min(W,H);
-  centerText("지금 화면을 휴대폰으로 찍어가세요", H*0.9, s*0.042, "#f3e6c8", "#000",ctx,W);
-  centerText("Take a photo of the screen with your phone", H*0.95, s*0.022, "rgba(243,230,200,.7)",null,ctx,W);
-  ctx.save(); ctx.font=`700 ${s*0.05}px serif`; ctx.fillStyle="#d9b06b"; ctx.textAlign="right"; ctx.textBaseline="top"; ctx.fillText(remain,W-pad*2,pad*2); ctx.restore();
+  const qr=issuedPhoto?.expiresAt>Date.now()?issuedPhoto.bitmap:null;
+  drawWeddingPrint(ctx,W,H,photoReady?photo:null,Math.max(0,Math.ceil(showSeconds-(now-stateT)/1000)),qr,splitMode && CFG.outputMode==="pair");
 }
 function rehearseMedia(frame,playing){
   for(const [kind,src] of Object.entries(VID_SRC)){
@@ -915,7 +992,7 @@ function drawRehearsal(frame,schedule,playing){
   const ghost=frame.ghostTime!==null, inResult=frame.phase.key==="result";
   const shot=frame.phase.key==="shot", after=ghost && (shot || inResult || frame.ghostTime>=.45 || Math.random()<.55);
   rehearseMedia(frame,playing);
-  const actors=actorFrames(timing,width,height,anchor,inResult?timing.shot:frame.t,inResult?timing.shot-timing.c1:frame.ghostTime,CFG.actorLayout,CFG.swapActors);
+  const actors=actorFrames(timing,width,height,anchor,inResult?timing.shot:frame.t,inResult?timing.shot-timing.c1:frame.ghostTime,CFG.actorLayout,CFG.swapActors,CFG.outputMode==="pair");
   function paint(){
     target.fillStyle="#080605"; target.fillRect(0,0,width,height);
     target.save();
@@ -930,7 +1007,7 @@ function drawRehearsal(frame,schedule,playing){
   if(inResult){
     const key=JSON.stringify([width,height,CFG.actorLayout,CFG.swapActors,CFG.sepia,Boolean(A.img.bg_after),photoFrames.size]);
     if(sampleKey!==key){ paint(); finishPrint(canvas,samplePrint,samplePrintCtx); sampleKey=key; }
-    drawResult(target,width,height,samplePrint,Math.max(0,Math.ceil(schedule.show-frame.position+schedule.result)));
+    drawWeddingPrint(target,width,height,samplePrint,Math.max(0,Math.ceil(schedule.show-frame.position+schedule.result)));
   }else{
     sampleKey=""; paint();
     const size=Math.min(width,height);
@@ -971,7 +1048,7 @@ function stageFrame(now){
     if(state===S.SEQ) drawCharacters(now,t,ghost,capturePending);
     ctx.restore();
     if(ghost && !capturePending) glitch(gt<0.5?8:2);
-    if(capturePending){ takePhoto(); capturePending=false; shutterSound(); flash=1; setState(S.SHOW,now); }
+    if(capturePending){ takePhoto(); capturePending=false; playStudioCue("shot"); flash=1; setState(S.SHOW,now); }
     else {
       const s=Math.min(W,H);
       if(state===S.IDLE && !detection?.stableMs){ const a=0.6+0.4*Math.sin(now/600);
@@ -1188,6 +1265,15 @@ $("#reconnect").onclick=()=>{ if(started) void reconnect(); else void boot(); };
 $("#restartAI").onclick=()=>{ if(started) void initPose(); else void boot(); };
 $("#testBtn").onclick=()=>startSeq(performance.now());
 $("#photoDownload").onclick=$("#operatorDownload").onclick=downloadPhoto;
+$("#operatorQr").onclick=generatePhotoQR;
+if(usesLocalPhotoShare()){
+  $("#qrControls").hidden=false;
+  void checkPhotoShare().then(data=>{
+    qrAvailable=data.available===true;
+    $("#qrStatus").textContent="촬영 뒤 관객 사진 QR을 발급할 수 있습니다.";
+    syncPhoto();
+  }).catch(error=>{ $("#qrStatus").textContent=error.message; });
+}
 $("#viewResult").onclick=()=>{
   if(!photoReady) return;
   const preview=$("#operatorPhoto"); preview.hidden=!preview.hidden;
@@ -1259,11 +1345,12 @@ function updateOutputStatus(now,force=false){
     $(id).textContent=VID[actor]?.readyState>=2?"WebM 준비됨":"영상 준비 대기";
   }
   $("#armOutput").disabled=!started;
+  $("#soundCheck").disabled=armed || state===S.SEQ || state===S.SHOW;
   $("#armOutput").ariaPressed=String(armed);
   $("#armOutput").textContent=armed?"자동 촬영 일시정지":"자동 촬영 시작";
   $("#blackout").ariaPressed=String(blackout);
   $("#blackout").textContent=blackout?"암전 해제 (B)":"즉시 암전 (B)";
-  $("#stageFormat").disabled=$("#stageQuality").disabled=state===S.SEQ || state===S.SHOW;
+  $("#stageFormat").disabled=$("#stageQuality").disabled=$("#outputMode").disabled=state===S.SEQ || state===S.SHOW;
 }
 function toggleBlackout(){ blackout=!blackout; director?.record(blackout?"빔 암전":"빔 암전 해제"); updateOutputStatus(performance.now(),true); }
 function showOutput(view){
@@ -1278,11 +1365,13 @@ function matchesProjectorPopup(popup,query,value){
 }
 function showDemo(mode){
   const url=new URL(projectorUrl); url.searchParams.set("demo",mode);
+  const rehearse=mode!=="camera" && !armed && state!==S.SEQ && state!==S.SHOW;
+  if(rehearse) director.prepareSound();
   const popup=window.open(url,`yahan-demo-${mode}`,"popup,width=1240,height=760");
   const status=$("#demoNotice");
   status.hidden=Boolean(popup);
   if(!popup){ status.textContent=`${demoTitles[mode]} 창을 열려면 주소창에서 팝업을 허용하세요.`; return; }
-  if(mode!=="camera" && !armed && state!==S.SEQ && state!==S.SHOW) director.startDemo();
+  if(rehearse) director.startDemo();
 }
 if(splitMode){
   window.yahanProjection={frame(view,popup){
@@ -1311,7 +1400,7 @@ if(splitMode){
   for(const button of document.querySelectorAll("[data-output]")) button.onclick=()=>showOutput(button.dataset.output);
   for(const button of document.querySelectorAll("[data-demo]")) button.onclick=()=>showDemo(button.dataset.demo);
   for(const id of outputConfigFields) $("#"+id).onchange=event=>{
-    if(id!=="outputMode" && (state===S.SEQ || state===S.SHOW)){ syncOutputSettings(); return; }
+    if(state===S.SEQ || state===S.SHOW){ syncOutputSettings(); return; }
     CFG=normalizeSettings({...CFG,[id]:event.target.value});
     if(id!=="outputMode"){ resize(); P.init=false; interruptConfirmation(); }
     if(id==="outputMode"){ armed=false; outputNotice(CFG.outputMode==="pair"?"빔 두 대가 가로로 붙어 있다면 작품 비율 32:9를 사용할 수 있습니다.":""); }
@@ -1323,7 +1412,11 @@ if(splitMode){
     configureDisplay({...CFG.displays[$("#displayView").value],[key]:value});
   };
   $("#resetDisplay").onclick=()=>configureDisplay(displayDefaults);
-  $("#armOutput").onclick=()=>{ armed=!armed; monitor.resetWindows(); director?.record(armed?"자동 촬영 허용":"자동 촬영 일시정지"); updateOutputStatus(performance.now(),true); };
+  $("#armOutput").onclick=()=>{
+    armed=!armed;
+    if(armed && (soundOwner==="preview" || soundOwner==="test")) cancelStudioSound(soundOwner);
+    monitor.resetWindows(); director?.record(armed?"자동 촬영 허용":"자동 촬영 일시정지"); updateOutputStatus(performance.now(),true);
+  };
   $("#blackout").onclick=toggleBlackout;
   for(const id of ["guideOutput","rehearsalOutput"]) $("#"+id).onchange=()=>updateOutputStatus(performance.now(),true);
   setInterval(()=>{const now=performance.now(); updateOutputStatus(now,true); if(!started) updatePanel(now);},500);
@@ -1332,7 +1425,7 @@ function applyDirectorSettings(value){
   const previous=CFG, next=normalizeSettings(value);
   const cameraChanged=next.cam!==previous.cam || next.cameraQuality!==previous.cameraQuality;
   const sizeChanged=next.stageFormat!==previous.stageFormat || next.stageQuality!==previous.stageQuality;
-  if((cameraChanged||sizeChanged) && (state===S.SEQ || state===S.SHOW)){
+  if((cameraChanged || sizeChanged || next.outputMode!==previous.outputMode) && (state===S.SEQ || state===S.SHOW)){
     $("#profileStatus").textContent="현재 촬영이 끝난 뒤 이 설정을 적용하세요."; return false;
   }
   CFG=next;
@@ -1351,7 +1444,23 @@ if(splitMode){
   director=createStudioDirector($,{settings:()=>CFG,apply:applyDirectorSettings,
     changeActor:(actor,change)=>applyDirectorSettings({...CFG,actorLayout:{...CFG.actorLayout,[actor]:{...CFG.actorLayout[actor],...change}}}),
     draw:drawRehearsal,stopMedia:()=>Object.values(previewMedia).forEach(clip=>clip.pause()),
-    canPlayAudio:()=>!armed && state!==S.SEQ && state!==S.SHOW});
+    canPlayAudio:()=>!armed && state!==S.SEQ && state!==S.SHOW,
+    prepareAudio:()=>{ if(soundOwner==="test") cancelStudioSound("test"); void prepareStudioAudio().catch(reportAudioError); },
+    playCue:cue=>{ claimSound("preview"); void playStudioCue(cue.key,cue.offset); },
+    stopAudio:()=>{ if(soundOwner==="preview"){ cancelStudioSound("preview"); audioStatus(""); } }});
+  let sampleId=0;
+  $("#soundCheck").onclick=()=>{
+    if(armed || state===S.SEQ || state===S.SHOW) return;
+    const id=++sampleId;
+    director.stop(); cancelStudioSound("test"); claimSound("test");
+    audioStatus("원본 혼례 음악을 여는 중…");
+    void startMusic().then(playing=>{
+      if(!playing || soundOwner!=="test" || id!==sampleId) return;
+      sampleTimer=setTimeout(()=>{
+        cancelStudioSound("test"); audioStatus("소리 확인 완료 · 들리지 않았다면 탭 음소거와 Windows 출력 장치를 확인하세요.");
+      },3000);
+    });
+  };
   $("#restoreTiming").onclick=()=>{
     const keys=["dmin","dmax","lead","beat","show","seatHold","exitHold","readyDelay"];
     applyDirectorSettings({...CFG,...Object.fromEntries(keys.map(key=>[key,DEF[key]]))});
@@ -1378,7 +1487,7 @@ async function boot(){
   starting=true;
   const msg=$("#msg"); msg.style.color="#e9dcc3"; msg.textContent="카메라와 인식 모델을 불러오는 중…";
   try{
-    actx = actx || new (window.AudioContext||window.webkitAudioContext)(); await actx.resume();
+    await prepareStudioAudio();
     try{ speechSynthesis.speak(new SpeechSynthesisUtterance(" ")); }catch(e){}
     await Promise.all([reconnect(),initPose(),waitForWeddingMusic()]);
     $("#start").style.display="none";

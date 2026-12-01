@@ -1,3 +1,5 @@
+import {protectedStageInsets} from './studio-timeline.mjs';
+
 export const outputViews = ['combined', 'left', 'right'];
 export const demoViews = ['camera', 'beam', 'both'];
 export const demoTitles = {camera:'관객 웹캠', beam:'빔 화면', both:'관객 + 빔'};
@@ -26,14 +28,18 @@ export function stageSize(format, quality) {
   return {width:Math.round(h*x/y),height:h};
 }
 
-export function composition(view, sourceWidth, sourceHeight, width, height, settings) {
+export function composition(view, sourceWidth, sourceHeight, width, height, settings, protect=false) {
   const half=Math.floor(sourceWidth/2);
   const sw = view === 'combined' ? sourceWidth : view==='right' ? sourceWidth-half : half;
   const sx = view === 'right' ? half : 0;
-  const scale = (settings.fit === 'cover' ? Math.max : Math.min)(width/sw,height/sourceHeight)*settings.zoom/100;
+  const requestedScale = (settings.fit === 'cover' ? Math.max : Math.min)(width/sw,height/sourceHeight)*settings.zoom/100;
+  const safeX=sw*protectedStageInsets.x, safeTop=sourceHeight*protectedStageInsets.top, safeBottom=sourceHeight*(1-protectedStageInsets.bottom);
+  const scale=protect?Math.min(requestedScale,width/(sw-2*safeX),height/(safeBottom-safeTop)):requestedScale;
   const dw = sw*scale, dh = sourceHeight*scale;
-  return {sx,sy:0,sw,sh:sourceHeight,dx:(width-dw)/2+settings.x*width/100,
-    dy:(height-dh)/2+settings.y*height/100,dw,dh};
+  const dx=(width-dw)/2+settings.x*width/100, dy=(height-dh)/2+settings.y*height/100;
+  return {sx,sy:0,sw,sh:sourceHeight,
+    dx:protect?Math.max(-safeX*scale,Math.min(width-(sw-safeX)*scale,dx)):dx,
+    dy:protect?Math.max(-safeTop*scale,Math.min(height-safeBottom*scale,dy)):dy,dw,dh};
 }
 
 export class OutputRegistry {

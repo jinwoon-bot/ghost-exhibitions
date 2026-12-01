@@ -1,4 +1,4 @@
-import {actorDefaults,actors,PreviewClock,previewFrame,previewSchedule} from './studio-timeline.mjs';
+import {actorDefaults,actors,PreviewClock,previewAudioCues,previewFrame,previewSchedule} from './studio-timeline.mjs';
 import {normalizeSettings,settingsKey} from './settings.mjs';
 
 const actorNames={groom:'몽달귀신',bride:'손각시'};
@@ -12,19 +12,23 @@ export function portableStudioSettings(settings){
   return normalizeSettings({...settings,cam:'',calibration:null});
 }
 
-export function createStudioDirector($,{settings,apply,changeActor,draw,stopMedia,canPlayAudio}){
+export function createStudioDirector($,{settings,apply,changeActor,draw,stopMedia,canPlayAudio,prepareAudio,playCue,stopAudio}){
   const canvas=$('#rehearsalCanvas'), live=$('#c'), controls=$('#playerPhases'), seek=$('#playerSeek'), overlay=$('#actorOverlay');
   const stage=$('#stageWell'), clock=new PreviewClock(previewSchedule(settings()));
   const handles={}, inputs={};
-  let editing=false, raf=0, audio=null, lastSchedule='', lastUI=-Infinity, lastDraw=-Infinity;
+  let editing=false, raf=0, audibleAt=null, lastSchedule='', lastUI=-Infinity, lastDraw=-Infinity;
 
   function sound(frame){
-    const audible=$('#playerSound').checked && canPlayAudio() && clock.state==='playing' && frame.t>=0 && frame.ghostTime===null && frame.phase.key!=='leave';
-    if(!audible){ audio?.pause(); return; }
-    audio??=new Audio('assets/wedding.mp3'); audio.loop=true; audio.volume=.9;
-    if(audio.readyState>=1 && Math.abs(audio.currentTime-frame.t)>.35) audio.currentTime=frame.t%audio.duration;
-    if(audio.paused) void audio.play().catch(()=>{});
+    if(!$('#playerSound').checked || !canPlayAudio() || clock.state!=='playing'){
+      if(audibleAt!==null) resetSound();
+      return;
+    }
+    if(audibleAt!==null && frame.position<audibleAt) resetSound();
+    for(const cue of previewAudioCues(clock.schedule,audibleAt,frame.position)) playCue(cue);
+    audibleAt=frame.position;
   }
+  function resetSound(){ audibleAt=null; stopAudio(); }
+  function prepareSound(){ if($('#playerSound').checked && canPlayAudio()) prepareAudio(); }
   const format=n=>`${n.toFixed(1)}초`;
   function playerUI(frame){
     const idle=clock.state==='idle', playing=clock.state==='playing';
@@ -54,6 +58,8 @@ export function createStudioDirector($,{settings,apply,changeActor,draw,stopMedi
   function jump(to){ clock.seek(to); lastUI=-Infinity; show(); scheduleFrame(); }
   function play(restart){
     setEditing(false);
+    if(restart) resetSound();
+    prepareSound();
     clock.play(performance.now(),restart); lastUI=-Infinity; show(); scheduleFrame();
   }
   function stop(){
@@ -68,6 +74,7 @@ export function createStudioDirector($,{settings,apply,changeActor,draw,stopMedi
   $('#playerResume').onclick=()=>play(false);
   $('#playerRestart').onclick=()=>play(true);
   $('#playerStop').onclick=stop;
+  $('#playerSound').onchange=()=>{ if(!$('#playerSound').checked) resetSound(); else prepareSound(); show(); };
   $('#playerPrev').onclick=()=>{ clock.step(-1); jump(clock.position); };
   $('#playerNext').onclick=()=>{ clock.step(1); jump(clock.position); };
   seek.oninput=()=>{ setEditing(false); jump(seek.valueAsNumber); };
@@ -83,10 +90,10 @@ export function createStudioDirector($,{settings,apply,changeActor,draw,stopMedi
   };
 
   function placeHandles({actors:figures,width,height}){
-    for(const {kind,x,top,h} of figures){
+    for(const {kind,x,top,h,width:figureWidth} of figures){
       const {move,resize}=handles[kind];
-      Object.assign(move.style,{left:`${x/width*100}%`,top:`${top/height*100}%`,width:`${h*.42/width*100}%`,height:`${h/height*100}%`});
-      resize.style.left=`${Math.max(2,Math.min(98,(x+h*.21)/width*100))}%`;
+      Object.assign(move.style,{left:`${x/width*100}%`,top:`${top/height*100}%`,width:`${figureWidth/width*100}%`,height:`${h/height*100}%`});
+      resize.style.left=`${Math.max(2,Math.min(98,(x+figureWidth/2)/width*100))}%`;
       resize.style.top=`${Math.max(4,Math.min(97,(top+h)/height*100))}%`;
     }
   }
@@ -176,6 +183,7 @@ export function createStudioDirector($,{settings,apply,changeActor,draw,stopMedi
     for(const actor of actors) for(const [key,input] of Object.entries(inputs[actor])) input.value=Number(cfg.actorLayout[actor][key].toFixed(1));
     const signature=JSON.stringify([cfg.dmin,cfg.dmax,cfg.lead,cfg.beat,cfg.show]);
     if(signature!==lastSchedule){
+      resetSound();
       lastSchedule=signature; clock.schedule=previewSchedule(cfg);
       clock.position=Math.min(clock.position,clock.schedule.total); seek.max=String(clock.schedule.total);
       controls.replaceChildren(...clock.schedule.ranges.map(part=>{
@@ -188,6 +196,7 @@ export function createStudioDirector($,{settings,apply,changeActor,draw,stopMedi
   }
   refresh();
   return {record,refresh,stop,
+    prepareSound,
     startDemo(){ if(clock.state==='idle' || clock.state==='finished') play(true); },
     frameForDemo(at){
       if(clock.state==='idle') return null;
