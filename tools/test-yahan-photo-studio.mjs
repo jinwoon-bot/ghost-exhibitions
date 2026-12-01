@@ -1,0 +1,240 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {test} from 'node:test';
+import vm from 'node:vm';
+import {ExhibitionCamera} from '../site/works/wedding/yahan-photo-studio/camera.mjs';
+import {CalibrationCapture, measurePeople, SAMPLE_W, SAMPLE_H, SeatingMonitor} from '../site/works/wedding/yahan-photo-studio/seating.mjs';
+import {loadSettings, loadTurn, normalizeSettings, settingsKey} from '../site/works/wedding/yahan-photo-studio/settings.mjs';
+
+const points = {
+  seated: {0:[.5,.42],11:[.45,.52],12:[.55,.52],23:[.47,.70],24:[.53,.70],25:[.46,.725],26:[.54,.725],27:[.46,.91],28:[.54,.91]},
+  standing: {0:[.5,.24],11:[.45,.34],12:[.55,.34],23:[.46,.53],24:[.54,.53],25:[.46,.715],26:[.54,.715],27:[.46,.92],28:[.54,.92]},
+  upper: {0:[.5,.42],11:[.45,.52],12:[.55,.52]},
+};
+const pose = (name, dx=0, dy=0, confidence=.97) => {
+  const landmarks=Array.from({length:33},()=>({x:0,y:0,visibility:0}));
+  for(const [key,[x,y]] of Object.entries(points[name])) landmarks[key]={x:x+dx,y:y+dy,visibility:confidence};
+  return landmarks;
+};
+const empty = Uint8Array.from({length:SAMPLE_W*SAMPLE_H},(_,i)=>75+i%17);
+const visitor = Uint8Array.from(empty,(value,i)=>i%SAMPLE_W>=5 && i%SAMPLE_W<=18?value+43:value);
+
+function simulation(overrides = {}, turn = null) {
+  const cfg=normalizeSettings(overrides), monitor=new SeatingMonitor(turn);
+  let at=0;
+  function frame(raw=[],pixels=empty,occupancy=.26,key='camera',step=120) {
+    at+=step;
+    const people=measurePeople(raw,p=>p,cfg,()=>occupancy,1.5);
+    return monitor.sample({people,pixels,at,key},cfg);
+  }
+  const hold=(n, ...args)=>{ let result; for(let i=0;i<n;i++) result=frame(...args); return result; };
+  return {monitor,cfg,frame,hold,time:()=>at};
+}
+
+test('empty chair learns a local reference, neither passer nor standing person confirms',()=>{
+  const {hold,frame}=simulation();
+  assert.equal(hold(22).hasEmpty,true);
+  assert.equal(hold(30,[pose('standing')],visitor).reason,'standing');
+  for(let i=0;i<20;i++) assert.equal(frame([pose('standing', -.42+i*.042)],visitor,.11).confirmed,false);
+  assert.equal(hold(25,[pose('upper')],visitor).reason,'posture');
+});
+
+test('a compact seated person wins against a standing bystander and fires only after a hold',()=>{
+  const {frame,hold}=simulation();
+  hold(22);
+  assert.equal(frame([pose('standing', .13),pose('seated')],visitor).confirmed,false);
+  const seen=hold(9,[pose('standing', .13),pose('seated')],visitor);
+  assert.equal(seen.confirmed,true);
+  assert.equal(seen.primary.index,1);
+  assert.equal(seen.reason,'compact');
+});
+
+test('a raised knee during a step does not cancel the other leg’s standing evidence',()=>{
+  const {hold}=simulation();
+  const walking=pose('standing');
+  walking[25]={x:.40,y:.54,visibility:.97};
+  walking[27]={x:.43,y:.69,visibility:.97};
+  hold(23);
+  const seen=hold(25,[walking],visitor);
+  assert.equal(seen.reason,'standing');
+  assert.equal(seen.confirmed,false);
+});
+
+test('calibrated high and low placements use torso and chair evidence without visible knees',()=>{
+  for(const [angle,dy] of [['high',-.12],['low',.07],['custom',-.03]]) {
+    const training=measurePeople([pose('upper',0,dy)],p=>p,normalizeSettings({angle}),()=>.3)[0].f;
+    const {hold}=simulation({angle,calibration:{key:'camera',empty:Array.from(empty),seated:training}});
+    hold(21);
+    const seen=hold(15,[pose('upper',0,dy+.014)],visitor);
+    assert.equal(seen.reason,'calibrated',angle);
+    assert.equal(seen.confirmed,true,angle);
+    assert.equal(hold(15,[pose('standing')],visitor).confirmed,false,angle);
+  }
+});
+
+test('a registered high-angle seat with apparently straight legs can confirm without accepting an ordinary standing pose',()=>{
+  const foreshortened=pose('seated',0,-.11);
+  foreshortened[25].y=.74; foreshortened[26].y=.74;
+  foreshortened[27].y=.895; foreshortened[28].y=.895;
+  const cfg=normalizeSettings({angle:'high'});
+  const reference=measurePeople([foreshortened],p=>p,cfg,()=>.3)[0];
+  assert.equal(reference.standing,true);
+  const {hold}=simulation({angle:'high',calibration:{key:'camera',empty:Array.from(empty),seated:reference.f}});
+  hold(22);
+  assert.equal(hold(15,[foreshortened],visitor).reason,'calibrated');
+  assert.equal(hold(15,[pose('standing')],visitor).confirmed,false);
+});
+
+test('a standing-to-seated height change helps when the lower body disappears',()=>{
+  const {hold}=simulation();
+  hold(24);
+  hold(12,[pose('standing')],visitor);
+  const result=hold(15,[pose('upper')],visitor);
+  assert.equal(result.confirmed,true);
+  assert.equal(result.reason,'height');
+});
+
+test('short landmark gaps preserve candidate progress without counting the missing time',()=>{
+  const {hold,frame}=simulation();
+  hold(21);
+  const prior=hold(5,[pose('seated')],visitor);
+  assert.equal(prior.confirmed,false);
+  const missing=hold(2,[],visitor);
+  assert.equal(missing.stableMs,prior.stableMs);
+  const next=frame([pose('seated')],visitor);
+  assert.equal(next.confirmed,false);
+  assert.equal(hold(5,[pose('seated')],visitor).confirmed,true);
+});
+
+test('a shot remains locked for an hour of occupied samples and a false pose disappearance',()=>{
+  const {monitor,hold}=simulation();
+  hold(22);
+  assert.equal(hold(13,[pose('seated')],visitor).confirmed,true);
+  monitor.lock();
+  for(let i=0;i<7200;i++) assert.equal(hold(1,[pose('seated')],visitor,.26,'camera',500).reason,'still-present');
+  assert.equal(monitor.release(),false);
+  assert.equal(hold(30,[],visitor).reason,'exit-uncertain');
+  assert.equal(monitor.release(),false);
+  assert.equal(hold(10,[],empty).reason,'checking-exit');
+  assert.equal(monitor.release(),false);
+  hold(13,[pose('seated')],visitor);
+  assert.equal(monitor.release(),false);
+  hold(24);
+  assert.equal(monitor.release(),true);
+  assert.equal(hold(13,[pose('seated')],visitor).confirmed,true);
+});
+
+test('camera pauses and exposure changes do not count as confirmed departure',()=>{
+  const {monitor,hold,frame}=simulation();
+  hold(24); hold(14,[pose('seated')],visitor); monitor.lock();
+  hold(17);
+  monitor.suspend();
+  frame([],empty,.26,'camera',4500);
+  hold(7);
+  assert.equal(monitor.release(),false);
+  const blackout=new Uint8Array(empty.length);
+  assert.equal(hold(35,[],blackout).reason,'dark');
+  assert.equal(monitor.release(),false);
+  hold(25);
+  assert.equal(monitor.release(),true);
+});
+
+test('a low-contrast visitor disappearing from AI output alone cannot rearm a photo',()=>{
+  const {monitor,hold}=simulation();
+  hold(24);
+  assert.equal(hold(14,[pose('seated')],empty).confirmed,true);
+  monitor.lock(); hold(50);
+  assert.equal(monitor.release(),false);
+});
+
+test('refresh restores the current turn lock with no saved photo and still requires actual departure',()=>{
+  const existing=simulation();
+  existing.hold(25);
+  existing.hold(15,[pose('seated')],visitor);
+  existing.monitor.lock();
+  const saved=loadTurn({getItem:()=>JSON.stringify(existing.monitor.snapshot())});
+  const after=simulation({},saved);
+  assert.deepEqual(Object.keys(saved),['key','empty','owner','evidence']);
+  assert.equal(after.hold(36,[pose('seated')],visitor).status,'locked');
+  assert.equal(after.monitor.release(),false);
+  after.hold(24);
+  assert.equal(after.monitor.release(),true);
+});
+
+test('an occupied startup learns its first empty frame only after an observed departure or operator calibration',()=>{
+  const {monitor,hold,frame}=simulation();
+  hold(16,[pose('seated')],visitor); monitor.lock();
+  assert.equal(hold(36).reason,'empty-reference');
+  assert.equal(monitor.release(),false);
+  frame([pose('seated')],visitor);
+  for(let i=1;i<=8;i++) frame([pose('seated',i*.043)],i>=6?empty:visitor,i>=6?.01:.3);
+  hold(24);
+  assert.equal(monitor.release(),true);
+});
+
+test('stored references are invalid for different camera geometry and can be recorded without knees',()=>{
+  const {monitor,hold,time,cfg}=simulation();
+  const recording=new CalibrationCapture('seated','camera',time());
+  let stored;
+  for(let i=0;i<22&&!stored;i++) stored=recording.sample(hold(1,[pose('upper')],visitor),visitor,time(),'camera',cfg.zone);
+  assert.ok(stored.seated.shoulders);
+  assert.equal(stored.seated.knees,undefined);
+  cfg.calibration={key:'camera',seated:stored.seated,empty:Array.from(empty)};
+  monitor.resetCamera();
+  assert.equal(hold(16,[pose('upper')],visitor).confirmed,true);
+  assert.equal(hold(16,[pose('upper')],visitor,.22,'different-camera').confirmed,false);
+});
+
+test('legacy storage cannot enable automatic download and keeps settings after reload',()=>{
+  const map=new Map([[settingsKey,JSON.stringify({mirror:false,dmin:0,dmax:4,autosave:true,lead:9,show:12})]]);
+  const storage={getItem:key=>map.get(key),setItem:(key,value)=>map.set(key,value)};
+  const cfg=loadSettings(storage);
+  assert.equal(cfg.mirror,false);
+  assert.equal(cfg.dmin,0);
+  assert.equal(cfg.lead,9);
+  assert.equal(cfg.exitHold,2.5);
+  assert.equal(Object.hasOwn(JSON.parse(map.get(settingsKey)),'autosave'),false);
+  assert.deepEqual(loadSettings(storage),cfg);
+});
+
+test('timing adjustments preserve default cues, count spacing and reveal-to-shutter interval',async()=>{
+  const html=await readFile(new URL('../site/works/wedding/yahan-photo-studio/index.html',import.meta.url),'utf8');
+  const code=html.match(/const T = \{\};[\s\S]+?\ncomputeT\(\);/)[0];
+  const get=cfg=>JSON.parse(vm.runInNewContext(`${code}\nJSON.stringify(T)`,{CFG:normalizeSettings(cfg)}));
+  assert.deepEqual(get({}),{appear:1,appearEnd:2.2,walk:2.6,walkEnd:7.4,announce:8,c3:10.5,c2:11.5,c1:12.5,shot:13.5,beat:1});
+  const edit=get({lead:11,beat:1.6});
+  assert.ok(Math.abs(edit.c2-edit.c3-1.6)<1e-9 && Math.abs(edit.c1-edit.c2-1.6)<1e-9);
+  assert.equal(edit.shot-edit.c1,1);
+  assert.match(html,/function downloadPhoto\(event\)\{\s+if\(!event.isTrusted/);
+  assert.doesNotMatch(html.match(/function takePhoto\(\)\{[\s\S]+?\n\}/)[0],/\.click|\.toBlob/);
+});
+
+test('camera discards late streams and recovers from a missing or stalled frame',async()=>{
+  const requested=[], sent=[], old=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  const create=()=>{
+    const track=Object.assign(new EventTarget(),{stopped:false,stop(){this.stopped=true;}});
+    return {track,stream:{getVideoTracks:()=>[track],getTracks:()=>[track]}};
+  };
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{mediaDevices:{getUserMedia(){return new Promise(resolve=>requested.push(resolve));}}}});
+  try {
+    const video={play:async()=>{},readyState:2,currentTime:0};
+    const camera=new ExhibitionCamera(video,message=>sent.push([camera.state,message]));
+    const first=camera.start('old');
+    const second=camera.start('new');
+    const late=create(), live=create();
+    requested[1](live.stream); assert.equal(await second,true);
+    requested[0](late.stream); assert.equal(await first,false);
+    assert.equal(late.track.stopped,true);
+    camera.tick(performance.now());
+    assert.equal(camera.flowing(performance.now()),true);
+    camera.tick(performance.now()+1900);
+    assert.equal(camera.state,'recovering');
+    assert.equal(live.track.stopped,true);
+    assert.ok(sent.at(-1)[1].includes('재연결'));
+    camera.tick(camera.retryAt+1);
+    const recovered=create(); requested[2](recovered.stream);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(camera.state,'live');
+    camera.stop(); assert.equal(recovered.track.stopped,true);
+  } finally { Object.defineProperty(globalThis,'navigator',old); }
+});

@@ -25,7 +25,7 @@
     assets/shutter.mp3      셔터음
     assets/v_start.mp3 / v3.mp3 / v2.mp3 / v1.mp3   안내 음성(사진 촬영을 시작합니다 / 셋 / 둘 / 하나) — 없으면 크롬 TTS
 
-  [단축키]  S 설정창   F 전체화면   D 디버그   T 테스트 실행(사람 없이)   R 리셋
+  [단축키]  S 관리자 설정창   F 전체화면   설정창에서 D 디버그, T 강제 리허설, R 연출 초기화
 -->
 <style>
   html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Noto Serif KR","Nanum Myeongjo","Batang",serif;}
@@ -37,7 +37,8 @@
   #start p{opacity:.75;margin:6px;}
   #msg{margin-top:24px;color:#f08a7a;min-height:1.4em;}
   #panel{position:fixed;top:16px;right:16px;width:300px;background:rgba(15,12,10,.94);color:#eee;
-    border:1px solid #5a4630;border-radius:10px;padding:14px 16px;font:13px/1.5 system-ui,sans-serif;z-index:5;display:none;}
+    border:1px solid #5a4630;border-radius:10px;padding:14px 16px;font:13px/1.5 system-ui,sans-serif;z-index:11;display:none;
+    max-height:calc(100dvh - 32px);max-width:calc(100vw - 32px);box-sizing:border-box;overflow:auto;width:365px;}
   #panel h3{margin:0 0 10px;font-size:15px;color:#d9b06b;}
   #panel label{display:flex;justify-content:space-between;align-items:center;margin:7px 0;gap:8px;}
   #panel input[type=number]{width:64px;background:#222;color:#fff;border:1px solid #444;border-radius:4px;padding:2px 4px;}
@@ -45,54 +46,106 @@
   #panel button{width:100%;margin-top:8px;padding:7px;background:#5a2a20;color:#fff;border:0;border-radius:6px;cursor:pointer;}
   #panel button.sub{background:#333;}
   #panel small{display:block;opacity:.6;margin-top:8px;}
+  #panel details{border-top:1px solid #5a4630;padding:8px 0;}
+  #panel summary{cursor:pointer;color:#e9dcc3;}
+  #panel output{display:block;white-space:pre-line;color:#e9dcc3;}
+  #panel button:disabled,#photoDownload:disabled{opacity:.60;cursor:default;}
+  #cameraPreview,#operatorPhoto{width:100%;height:auto;background:#000;margin-top:8px;cursor:default;}
+  #operatorPhoto[hidden]{display:none;}
+  #cameraPreview.editing{cursor:crosshair;touch-action:none;}
+  #rectFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;}
+  #photoDownload{position:fixed;top:16px;left:16px;z-index:4;color:#f3e6c8;background:#281912;
+    border:1px solid #765631;border-radius:6px;padding:8px 12px;cursor:pointer;font:14px system-ui,sans-serif;}
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
 <video id="v" playsinline muted style="display:none"></video>
+<button id="photoDownload" type="button" hidden>사진 JPG 다운로드</button>
 
 <div id="start">
   <h1>야한(夜限) 사진관</h1>
   <p>화면을 클릭하면 카메라와 소리가 시작됩니다</p>
-  <p style="font-size:13px">S 설정 · F 전체화면 · T 테스트 · D 디버그</p>
   <div id="msg"></div>
 </div>
 
-<div id="panel">
-  <h3>설정</h3>
-  <label>카메라 <select id="cam"></select></label>
-  <label>좌우 반전(거울) <input type="checkbox" id="mirror"></label>
-  <label>앉은 후 대기 최소(초) <input type="number" id="dmin" step="0.5" min="0"></label>
-  <label>앉은 후 대기 최대(초) <input type="number" id="dmax" step="0.5" min="0"></label>
-  <label>음악 후 촬영 시작(초) <input type="number" id="lead" step="1" min="4" max="30"></label>
-  <label>사진 표시 시간(초) <input type="number" id="show" step="1" min="3"></label>
-  <label>옛날 사진 톤(세피아) <input type="checkbox" id="sepia"></label>
-  <label>사진 자동 저장(다운로드) <input type="checkbox" id="autosave"></label>
-  <label>디버그 표시 <input type="checkbox" id="debug"></label>
-  <label>배경 합성(혼례청→흉가) <input type="checkbox" id="bgComp"></label>
-  <label>실제 의자 보이기 <input type="checkbox" id="keepChair"></label>
-  <button id="zoneBtn">의자 감지 구역 다시 그리기 (드래그)</button>
-  <button id="chairBtn" class="sub">실제 의자 보일 영역 그리기 (드래그)</button>
-  <button id="testBtn" class="sub">테스트 실행 (T)</button>
-  <small>의자에 앉은 사람의 어깨 중심이 '의자 구역' 안에 들어오면 감지합니다. 자동 저장은 웹 주소로 열었을 때 작동합니다.</small>
+<div id="panel" role="region" aria-label="전시 관리자 설정">
+  <h3>전시 관리자 설정</h3>
+  <output id="technical"></output>
+  <output id="notice" aria-live="polite"></output>
+  <details id="cameraSettings" open>
+    <summary>카메라와 감지 영역</summary>
+    <label>카메라 <select id="cam"></select></label>
+    <button id="reconnect" class="sub">카메라 다시 연결</button>
+    <button id="restartAI" class="sub">AI 다시 시작</button>
+    <label>좌우 반전(거울) <input type="checkbox" id="mirror"></label>
+    <label>감지 화면 밝기(%) <input type="number" id="brightness" min="75" max="175" step="5"></label>
+    <label>카메라 설치 방향 <select id="angle"><option value="front">정면</option><option value="high">높은 곳에서 아래로</option><option value="low">낮은 곳에서 위로</option><option value="custom">사용자 지정</option></select></label>
+    <div id="customWeights" hidden>
+      <label>상체 가중치 <input type="number" id="upperWeight" step=".1" min=".3" max="2"></label>
+      <label>골반 가중치 <input type="number" id="hipWeight" step=".1" min=".3" max="2"></label>
+      <label>무릎 가중치 <input type="number" id="kneeWeight" step=".1" min=".3" max="2"></label>
+    </div>
+    <label>사람·착석 민감도 <input type="range" id="sensitivity" min=".15" max=".85" step=".01"></label>
+    <canvas id="cameraPreview" aria-label="감지 영역을 그리는 카메라 미리보기"></canvas>
+    <label>조절할 영역 <select id="rectTarget"><option value="zone">의자 착석 감지</option><option value="personZone">사람 감지</option><option value="chair">합성된 화면에 보일 실제 의자</option></select></label>
+    <button id="drawRect" class="sub">미리보기에서 새 영역 그리기</button>
+    <div id="rectFields">
+      <label>왼쪽 % <input type="number" id="rectX" min="0" max="92" step="1"></label>
+      <label>위쪽 % <input type="number" id="rectY" min="0" max="92" step="1"></label>
+      <label>너비 % <input type="number" id="rectW" min="8" max="100" step="1"></label>
+      <label>높이 % <input type="number" id="rectH" min="8" max="100" step="1"></label>
+    </div>
+    <p><small>실제 설치 각도를 선택한 뒤, 미리보기에서 착석할 사람의 머리·어깨·골반이 들어오도록 의자 감지 영역을 잡으세요.</small></p>
+    <button id="teachEmpty">빈 의자 보정</button>
+    <button id="teachSeated" class="sub">실제 착석 자세 보정</button>
+    <button id="restore" class="sub">설정 기본값 복원</button>
+  </details>
+  <details>
+    <summary>연출 시간과 화면</summary>
+    <label>착석 확인 시간(초) <input type="number" id="seatHold" step=".05" min=".45" max="6"></label>
+    <label>착석부터 연출까지 최소(초) <input type="number" id="dmin" step=".5" min="0" max="60"></label>
+    <label>착석부터 연출까지 최대(초) <input type="number" id="dmax" step=".5" min="0" max="60"></label>
+    <label>음악 후 촬영 안내(초) <input type="number" id="lead" step="1" min="4" max="30"></label>
+    <label>카운트다운 숫자 간격(초) <input type="number" id="beat" step=".1" min="1" max="3"></label>
+    <label>사진 표시 시간(초) <input type="number" id="show" step="1" min="3" max="120"></label>
+    <label>빈 의자 확인 시간(초) <input type="number" id="exitHold" step=".5" min="2" max="20"></label>
+    <label>다음 관객 준비 시간(초) <input type="number" id="readyDelay" step=".5" min="0" max="60"></label>
+    <label>옛날 사진 톤(세피아) <input type="checkbox" id="sepia"></label>
+    <label>배경 합성(혼례청→흉가) <input type="checkbox" id="bgComp"></label>
+    <label>실제 의자 보이기 <input type="checkbox" id="keepChair"></label>
+    <label>디버그 표시 <input type="checkbox" id="debug"></label>
+  </details>
+  <details>
+    <summary>시험 및 사진 관리</summary>
+    <label>착석 판정만 테스트 <input type="checkbox" id="seatTest"></label>
+    <button id="testBtn" class="sub">연출 강제 시작 (T)</button>
+    <button id="viewResult" class="sub" disabled>최근 사진 다시 보기</button>
+    <canvas id="operatorPhoto" aria-label="최근 촬영 사진" hidden></canvas>
+    <button id="operatorDownload" class="sub" disabled>현재 사진 JPG 다운로드</button>
+    <button id="clearPhoto" class="sub" disabled>현재 촬영 결과 초기화</button>
+    <small>JPG는 다운로드 버튼을 한 번 눌렀을 때만 저장됩니다.</small>
+  </details>
 </div>
 
 <script type="module">
 import { FilesetResolver, PoseLandmarker } from "./mediapipe/vision_bundle.mjs";
+import {clamp, defaults as DEF, loadSettings, loadTurn, normalizeRect, normalizeSettings, storeSettings, turnKey} from "./settings.mjs";
+import {CalibrationCapture, measurePeople, SAMPLE_W, SAMPLE_H, SeatingMonitor} from "./seating.mjs";
+import {ExhibitionCamera} from "./camera.mjs";
 
 /* ---------------- 설정 ---------------- */
-const DEF = { mirror:true, dmin:3, dmax:5, lead:8, show:20, sepia:true, autosave:false, debug:false, bgComp:true, keepChair:true, chair:{x:.35,y:.45,w:.3,h:.55},
-              zone:{x:.3,y:.12,w:.4,h:.8}, cam:"" };
-const settingsKey = "yahanPhotoStudioCfg";
-let CFG = (() => { try { return Object.assign({}, DEF, JSON.parse(localStorage.getItem(settingsKey)||"{}")); } catch(e){ return {...DEF}; } })();
-const saveCfg = () => { try { localStorage.setItem(settingsKey, JSON.stringify(CFG)); } catch(e){} };
+let CFG = loadSettings(localStorage);
+function saveCfg(){
+  if(!storeSettings(localStorage, CFG)) $("#notice").textContent="브라우저에 설정을 저장할 수 없습니다.";
+}
 
 /* 시퀀스 타이밍(초) — 음악 시작 기준. lead = 음악이 흐른 뒤 촬영 안내까지 시간 */
 const T = {};
 function computeT(){
-  const L = Math.max(4, +CFG.lead || 8);
+  const L = CFG.lead, c3 = L+2.5, c1 = c3+2*CFG.beat;
   Object.assign(T, { appear:1.0, appearEnd:2.2, walk:2.6, walkEnd:Math.max(3.6, L-0.6),
-    announce:L, c3:L+2.5, c2:L+3.5, c1:L+4.5, shot:L+5.5 });
+    announce:L, c3, c2:c3+CFG.beat, c1, shot:c1+1, beat:CFG.beat });
 }
 computeT();
 
@@ -107,7 +160,6 @@ function resize(){
 }
 addEventListener("resize", resize); resize();
 
-const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const lerp=(a,b,k)=>a+(b-a)*k;
 const sstep=(a,b,t)=>{ const x=clamp((t-a)/(b-a),0,1); return x*x*(3-2*x); };
 const rnd=(a,b)=>a+Math.random()*(b-a);
@@ -286,26 +338,45 @@ function say(fileKey, text, opt={}){
 }
 
 /* ---------------- 카메라 + 포즈 ---------------- */
-let stream=null, pose=null, lastVT=-1, found=null;
-async function startCam(id){
-  if(stream) stream.getTracks().forEach(t=>t.stop());
-  const c = { width:{ideal:1280}, height:{ideal:720} };
-  if(id) c.deviceId = { exact:id };
-  stream = await navigator.mediaDevices.getUserMedia({ video:c, audio:false });
-  video.srcObject = stream; await video.play();
+const monitor=new SeatingMonitor(loadTurn(sessionStorage));
+let storedTurn;
+function storeTurn(){
+  try{
+    const snapshot=monitor.snapshot();
+    if(snapshot===storedTurn || snapshot && storedTurn && snapshot.key===storedTurn.key && snapshot.empty===storedTurn.empty &&
+      snapshot.owner===storedTurn.owner && snapshot.evidence===storedTurn.evidence) return;
+    if(snapshot) sessionStorage.setItem(turnKey,JSON.stringify(snapshot));
+    else sessionStorage.removeItem(turnKey);
+    storedTurn=snapshot;
+  }catch{}
 }
+const camera=new ExhibitionCamera(video,message=>{
+  cameraError=message;
+  if(camera.state!=="live"){ monitor.suspend(); found=null; }
+});
+let pose=null, found=null, detection=null, lastFrame=-1, lastInference=-Infinity, inferenceTimes=[];
+let cameraError="", modelError="", aiState="off", aiTask=null, captureCalibration=null, analysisKey=null;
+let lastGoodFrame=-Infinity;
 async function listCams(){
-  const sel=$("#cam"); sel.innerHTML="";
-  const devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput");
-  devs.forEach((d,i)=>{ const o=document.createElement("option"); o.value=d.deviceId; o.textContent=d.label||`카메라 ${i+1}`; sel.appendChild(o); });
-  const cur = stream && stream.getVideoTracks()[0].getSettings().deviceId; if(cur) sel.value=cur;
+  const sel=$("#cam");
+  const devices=(await navigator.mediaDevices?.enumerateDevices() ?? []).filter(d=>d.kind==="videoinput");
+  sel.replaceChildren(new Option("기본 카메라",""),...devices.filter(d=>d.deviceId).map((d,i)=>new Option(d.label||`카메라 ${i+1}`,d.deviceId)));
+  if(CFG.cam && !Array.from(sel.options).some(o=>o.value===CFG.cam)) sel.add(new Option("저장된 카메라 (연결 안 됨)",CFG.cam));
+  sel.value=CFG.cam;
 }
-async function initPose(){
-  const fs = await FilesetResolver.forVisionTasks(new URL("./mediapipe/wasm", import.meta.url).href);
-  const opts = d => ({ baseOptions:{ modelAssetPath:new URL("./mediapipe/pose_landmarker_lite.task", import.meta.url).href, delegate:d },
-                       runningMode:"VIDEO", numPoses:3, outputSegmentationMasks:true });
-  try { pose = await PoseLandmarker.createFromOptions(fs, opts("GPU")); }
-  catch(e){ pose = await PoseLandmarker.createFromOptions(fs, opts("CPU")); }
+function initPose(){
+  if(aiTask) return aiTask;
+  aiState="loading"; modelError=""; found=null; lastGoodFrame=-Infinity; inferenceTimes=[]; monitor.suspend();
+  pose?.close(); pose=null;
+  aiTask=(async()=>{
+    const fs = await FilesetResolver.forVisionTasks(new URL("./mediapipe/wasm", import.meta.url).href);
+    const opts = delegate => ({ baseOptions:{ modelAssetPath:new URL("./mediapipe/pose_landmarker_lite.task", import.meta.url).href, delegate },
+      runningMode:"VIDEO", numPoses:3, outputSegmentationMasks:true });
+    try { pose = await PoseLandmarker.createFromOptions(fs, opts("GPU")); }
+    catch { pose = await PoseLandmarker.createFromOptions(fs, opts("CPU")); }
+    aiState="ready";
+  })().catch(error=>{ aiState="error"; modelError=error.message||String(error); }).finally(()=>{ aiTask=null; });
+  return aiTask;
 }
 // 비디오를 화면 꽉 차게(cover) 그릴 때의 좌표
 function vrect(){
@@ -313,38 +384,92 @@ function vrect(){
   const dw=vw*s, dh=vh*s; return { dx:(W-dw)/2, dy:(H-dh)/2, dw, dh };
 }
 function mapPt(p,r){ let x=r.dx+p.x*r.dw; if(CFG.mirror) x=W-x; return { x, y:r.dy+p.y*r.dh }; }
-function inZone(x,y){ const z=CFG.zone; return x>=z.x*W && x<=(z.x+z.w)*W && y>=z.y*H && y<=(z.y+z.h)*H; }
-function detect(now){
-  if(!pose || video.readyState<2 || video.currentTime===lastVT) return;
-  lastVT = video.currentTime;
-  let res; try{ res = pose.detectForVideo(video, now); }catch(e){ return; }
-  const r=vrect(); let best=0, f=null;
-  for(const lm of res.landmarks){
-    if((lm[11].visibility??1)<0.4 || (lm[12].visibility??1)<0.4) continue;
-    const ls=mapPt(lm[11],r), rs=mapPt(lm[12],r), no=mapPt(lm[0],r);
-    const cx=(ls.x+rs.x)/2, cy=(ls.y+rs.y)/2, sw=Math.hypot(ls.x-rs.x, ls.y-rs.y);
-    if(sw>best && inZone(cx,cy)){ best=sw; f={ cx, cy, sw, top:Math.min(no.y,cy)-sw*0.6, pts:lm.map(p=>mapPt(p,r)) }; }
+const probe=document.createElement("canvas"), sampleCtx=probe.getContext("2d",{willReadFrequently:true});
+probe.width=SAMPLE_W; probe.height=SAMPLE_H;
+const visionInput=document.createElement("canvas"), visionCtx=visionInput.getContext("2d");
+function cameraCrop(r){
+  const z=CFG.zone;
+  return {x:((CFG.mirror?1-z.x-z.w:z.x)*W-r.dx)/r.dw, y:(z.y*H-r.dy)/r.dh,w:z.w*W/r.dw,h:z.h*H/r.dh};
+}
+function calibrationKey(crop){
+  const id=camera.track?.getSettings().deviceId || camera.track?.label || CFG.cam;
+  return JSON.stringify([id,video.videoWidth,video.videoHeight,CFG.mirror,CFG.brightness,CFG.angle,
+    ...Object.values(crop).map(v=>Math.round(v*1000))]);
+}
+function luma(input,crop){
+  const w=video.videoWidth, h=video.videoHeight;
+  sampleCtx.drawImage(input,crop.x*w,crop.y*h,crop.w*w,crop.h*h,0,0,SAMPLE_W,SAMPLE_H);
+  const bytes=sampleCtx.getImageData(0,0,SAMPLE_W,SAMPLE_H).data;
+  return Uint8Array.from({length:SAMPLE_W*SAMPLE_H},(_,i)=>(54*bytes[i*4]+183*bytes[i*4+1]+19*bytes[i*4+2])>>8);
+}
+function maskCoverage(mask,data,crop){
+  if(!mask || !data) return null;
+  let covered=0;
+  for(let row=0;row<SAMPLE_H;row++) for(let col=0;col<SAMPLE_W;col++){
+    const x=clamp(Math.floor((crop.x+crop.w*(col+.5)/SAMPLE_W)*mask.width),0,mask.width-1);
+    const y=clamp(Math.floor((crop.y+crop.h*(row+.5)/SAMPLE_H)*mask.height),0,mask.height-1);
+    if(data[y*mask.width+x]>.50) covered++;
   }
-  found=f;
-  buildMask(res, r);
+  return covered/(SAMPLE_W*SAMPLE_H);
+}
+function detect(now){
+  if(!pose || !camera.flowing(now)){
+    if(detection){ monitor.suspend(); detection=null; found=null; }
+    return;
+  }
+  if(camera.frameId===lastFrame || now-lastInference<92) return;
+  lastFrame=camera.frameId; lastInference=now;
+  let input=video;
+  if(CFG.brightness!==100){
+    if(visionInput.width!==video.videoWidth || visionInput.height!==video.videoHeight){ visionInput.width=video.videoWidth; visionInput.height=video.videoHeight; }
+    visionCtx.filter=`brightness(${CFG.brightness}%)`; visionCtx.drawImage(video,0,0); input=visionInput;
+  }
+  const r=vrect(), crop=cameraCrop(r), key=calibrationKey(crop);
+  analysisKey=key;
+  let masks=[];
+  try{
+    const res=pose.detectForVideo(input,now);
+    masks=res.segmentationMasks??[];
+    const buffers=masks.map(mask=>mask.getAsFloat32Array());
+    const coverage=masks.map((mask,i)=>maskCoverage(mask,buffers[i],crop));
+    const pixels=luma(input,crop);
+    const people=measurePeople(res.landmarks,p=>{const q=mapPt(p,r); return {x:q.x/W,y:q.y/H};},CFG,i=>coverage[i]??null,W/H);
+    detection=monitor.sample({people,pixels,at:now,key,maskOccupied:coverage.some(value=>value>.12)},CFG);
+    if(monitor.locked) storeTurn();
+    lastGoodFrame=now; modelError="";
+    inferenceTimes.push(now);
+    while(inferenceTimes.length>1 && inferenceTimes[0]<now-2000) inferenceTimes.shift();
+    const selected=detection.primary;
+    found=null;
+    if(selected){
+      const pts=selected.points.map(p=>({x:p.x*W,y:p.y*H}));
+      const {shoulders,head}=selected.f, sw=Math.hypot(pts[11].x-pts[12].x,pts[11].y-pts[12].y);
+      if(Number.isFinite(sw) && sw>4) found={cx:shoulders.x*W,cy:shoulders.y*H,sw,top:Math.min(head?.y??shoulders.y,shoulders.y)*H-sw*.6,pts};
+    }
+    buildMask(masks,buffers,r);
+    if(captureCalibration) finishCalibration(captureCalibration.sample(detection,pixels,now,key,CFG.zone));
+  }catch(error){
+    modelError=error.message||String(error);
+    found=null; detection=null; monitor.suspend();
+    if(now-lastGoodFrame>2500){ pose.close(); pose=null; aiState="error"; }
+  }finally{ for(const mask of masks) mask.close(); }
 }
 /* ---------------- 사람 오려내기(세그멘테이션) ---------------- */
 const maskCv=document.createElement("canvas"), mctx=maskCv.getContext("2d");
 const personCv=document.createElement("canvas"), pcx=personCv.getContext("2d");
-let maskImg=null, maskReady=false;
-function buildMask(res, r){
-  const ms=res.segmentationMasks||[];
+let maskImg=null, maskReady=false, maskBuffer=null;
+function buildMask(masks, buffers, r){
   try{
-    const vw=video.videoWidth, vh=video.videoHeight;
-    let mw=vw, mh=vh, buf=null;
-    for(const m of ms){
-      mw=m.width; mh=m.height; const a=m.getAsFloat32Array();
-      if(!buf) buf=new Float32Array(a.length);
-      for(let i=0;i<a.length;i++) if(a[i]>buf[i]) buf[i]=a[i];
+    const mw=masks[0]?.width??maskCv.width, mh=masks[0]?.height??maskCv.height;
+    if(!maskImg || maskCv.width!==mw||maskCv.height!==mh){
+      maskCv.width=mw; maskCv.height=mh; maskImg=mctx.createImageData(mw,mh); maskBuffer=new Float32Array(mw*mh);
     }
-    if(maskCv.width!==mw||maskCv.height!==mh){ maskCv.width=mw; maskCv.height=mh; maskImg=mctx.createImageData(mw,mh); }
+    maskBuffer.fill(0);
+    for(const a of buffers){
+      for(let i=0;i<a.length;i++) if(a[i]>maskBuffer[i]) maskBuffer[i]=a[i];
+    }
     const d=maskImg.data;
-    for(let i=0,j=0;i<mw*mh;i++,j+=4){ d[j]=d[j+1]=d[j+2]=255; d[j+3]=buf? Math.min(255, Math.max(0,(buf[i]-0.25)*400)) : 0; }
+    for(let i=0,j=0;i<mw*mh;i++,j+=4){ d[j]=d[j+1]=d[j+2]=255; d[j+3]=Math.min(255, Math.max(0,(maskBuffer[i]-0.25)*400)); }
     mctx.putImageData(maskImg,0,0);
     if(CFG.keepChair){                      // 실제 의자 영역은 카메라 그대로 보이게 (부드러운 경계)
       const c=CFG.chair; let x0=c.x*W, x1=(c.x+c.w)*W;
@@ -355,7 +480,6 @@ function buildMask(res, r){
     }
     maskReady=true;
   }catch(e){ maskReady=false; console.warn("mask",e); }
-  finally{ ms.forEach(m=>{ try{ m.close(); }catch(e){} }); }
 }
 function drawCover(im){
   const s=Math.max(W/im.width,H/im.height), w=im.width*s, h=im.height*s;
@@ -383,13 +507,13 @@ function drawScene(ghost,gt,steady){
 
 /* ---------------- 상태 머신 ---------------- */
 const S={ IDLE:0, SEQ:1, SHOW:2, COOL:3 };
-let state=S.IDLE, stateT=0, seat=0, lost=0, empty=0, delay=rnd(CFG.dmin,CFG.dmax);
+let state=monitor.locked?S.COOL:S.IDLE, stateT=0, delay=rnd(CFG.dmin,CFG.dmax), readyAt=0, showSeconds=CFG.show;
 let cueIdx=0, count=0, ghostT=-1, flash=0, capturePending=false;
 const P={ cx:0, sw:0, top:0, init:false };
 const photo=document.createElement("canvas"), pctx=photo.getContext("2d");
-let photoReady=false;
+let photoReady=false, photoId=0, downloadState="new", savedAt=null;
 
-function setState(s,now){ state=s; stateT=now; }
+function setState(s,now){ state=s; stateT=now; syncPhoto(); }
 const CUES=[
   { k:null,      f:()=>startMusic() },
   { k:"announce",f:()=>say("v_start","사진 촬영을 시작합니다.") },
@@ -399,12 +523,19 @@ const CUES=[
   { k:"shot",    f:()=>{ count=0; capturePending=true; } },
 ];
 function startSeq(now){
+  if(!started || state===S.SEQ || state===S.SHOW) return;
   if(!P.init){ P.cx=W/2; P.sw=W*0.12; P.top=H*0.3; P.init=true; }
-  cueIdx=0; count=0; ghostT=-1; photoReady=false; vidHold(); setState(S.SEQ,now);
+  computeT(); showSeconds=CFG.show; monitor.lock(); storeTurn(); clearResult();
+  cueIdx=0; count=0; ghostT=-1; capturePending=false; vidHold(); setState(S.SEQ,now);
 }
-function resetAll(now){ vidHold(); stopMusic(); try{speechSynthesis.cancel();}catch(e){} count=0; ghostT=-1; seat=0; delay=rnd(CFG.dmin,CFG.dmax); setState(S.IDLE,now); }
+function resetAll(now){
+  vidHold(); stopMusic(); try{speechSynthesis.cancel();}catch(e){}
+  count=0; ghostT=-1; capturePending=false; flash=0; P.init=false;
+  monitor.resetWindows(); delay=rnd(CFG.dmin,CFG.dmax);
+  setState(monitor.locked?S.COOL:S.IDLE,now);
+}
 
-function update(now,dt){
+function update(now){
   if(found){
     const k = state===S.SEQ ? 0.06 : 0.3;
     if(!P.init){ Object.assign(P,{cx:found.cx,sw:found.sw,top:found.top,init:true}); }
@@ -412,18 +543,19 @@ function update(now,dt){
   }
   const t=(now-stateT)/1000;
   if(state===S.IDLE){
-    if(found){ seat+=dt; lost=0; if(seat>=delay) startSeq(now); }
-    else { lost+=dt; if(lost>0.6) seat=0; }
+    if(detection?.confirmed && detection.usable && detection.stableMs>=delay*1000 && now>=readyAt &&
+      !$("#seatTest").checked && !captureCalibration && !drawing) startSeq(now);
   } else if(state===S.SEQ){
     while(cueIdx<CUES.length && t>=(CUES[cueIdx].k?T[CUES[cueIdx].k]:0)){
       // 촬영은 귀신 얼굴이 완전히 드러난 뒤에 (영상이 늦으면 최대 1.2초 대기)
       if(CUES[cueIdx].k==="shot" && t<T.shot+1.2 && Object.values(VID).some(v=>!hasRevealFrame(v))) break;
       CUES[cueIdx].f(now); cueIdx++; }
   } else if(state===S.SHOW){
-    if(t>=CFG.show){ empty=0; setState(S.COOL,now); }
+    if(t>=showSeconds) setState(S.COOL,now);
   } else if(state===S.COOL){
-    empty = found ? 0 : empty+dt;
-    if(empty>1.5 || t>30){ seat=0; delay=rnd(CFG.dmin,CFG.dmax); setState(S.IDLE,now); }
+    if(monitor.release()){
+      storeTurn(); delay=rnd(CFG.dmin,CFG.dmax); readyAt=now+CFG.readyDelay*1000; P.init=false; setState(S.IDLE,now);
+    }
   }
 }
 
@@ -569,10 +701,34 @@ function takePhoto(){
   pctx.drawImage(cv,0,0); pctx.filter="none";
   const g=pctx.createRadialGradient(photo.width/2,photo.height/2,photo.width*0.25,photo.width/2,photo.height/2,photo.width*0.65);
   g.addColorStop(0,"rgba(0,0,0,0)"); g.addColorStop(1,"rgba(20,8,0,.55)"); pctx.fillStyle=g; pctx.fillRect(0,0,photo.width,photo.height);
-  photoReady=true;
-  if(CFG.autosave){ try{ photo.toBlob(b=>{ if(!b) return; const a=document.createElement("a"); const d=new Date(), p=n=>String(n).padStart(2,"0");
-    a.download=`ghost_wedding_${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.jpg`;
-    a.href=URL.createObjectURL(b); a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),5000); },"image/jpeg",0.92); }catch(e){ console.warn("자동 저장 실패(로컬 서버로 여세요)",e); } }
+  photoReady=true; photoId++; downloadState="new"; savedAt=new Date();
+}
+function syncPhoto(){
+  const button=$("#photoDownload"), operator=$("#operatorDownload");
+  button.hidden=state!==S.SHOW || !photoReady;
+  button.disabled=operator.disabled=!photoReady || downloadState!=="new";
+  button.textContent=downloadState==="done"?"사진 다운로드 완료":downloadState==="pending"?"사진 저장 준비 중…":"사진 JPG 다운로드";
+  operator.textContent=downloadState==="done"?"현재 사진 다운로드 완료":"현재 사진 JPG 다운로드";
+  $("#viewResult").disabled=$("#clearPhoto").disabled=!photoReady;
+}
+function clearResult(){
+  photoId++; photoReady=false; savedAt=null; photo.width=1; photo.height=1;
+  const preview=$("#operatorPhoto"); preview.hidden=true; preview.width=1; preview.height=1;
+  syncPhoto();
+}
+function downloadPhoto(event){
+  if(!event.isTrusted || !photoReady || downloadState!=="new") return;
+  const id=photoId, d=savedAt, pad=n=>String(n).padStart(2,"0");
+  downloadState="pending"; syncPhoto();
+  photo.toBlob(blob=>{
+    if(id!==photoId) return;
+    if(!blob){ downloadState="new"; syncPhoto(); return; }
+    const link=document.createElement("a"), url=URL.createObjectURL(blob);
+    link.download=`ghost_wedding_${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.jpg`;
+    link.href=url; link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),5000);
+    downloadState="done"; syncPhoto();
+  },"image/jpeg",0.92);
 }
 function centerText(txt,y,size,color,glow){
   ctx.save(); ctx.font=`700 ${size}px "Noto Serif KR","Nanum Myeongjo",serif`; ctx.textAlign="center"; ctx.textBaseline="middle";
@@ -581,7 +737,7 @@ function centerText(txt,y,size,color,glow){
 function drawShow(now){
   ctx.fillStyle="#0a0605"; ctx.fillRect(0,0,W,H);
   if(!photoReady) return;
-  const remain=Math.max(0,Math.ceil(CFG.show-(now-stateT)/1000));
+  const remain=Math.max(0,Math.ceil(showSeconds-(now-stateT)/1000));
   const maxW=W*0.8, maxH=H*0.72, ar=W/H; let pw=maxW, ph=pw/ar; if(ph>maxH){ ph=maxH; pw=ph*ar; }
   const pad=Math.min(W,H)*0.02, x=(W-pw)/2, y=H*0.06;
   ctx.fillStyle="#efe6d2"; ctx.fillRect(x-pad,y-pad,pw+pad*2,ph+pad*4.2);
@@ -601,14 +757,14 @@ function drawDebug(){
     ctx.fillStyle="#f0f"; ctx.beginPath(); ctx.arc(found.cx,found.cy,8,0,7); ctx.fill(); }
   ctx.fillStyle="rgba(0,0,0,.6)"; ctx.fillRect(10,10,330,62); ctx.fillStyle="#fff"; ctx.font="14px monospace";
   ctx.fillText(`state:${["IDLE","SEQ","SHOW","COOL"][state]}  person:${found?"YES":"no"}`,20,32);
-  ctx.fillText(`seat:${seat.toFixed(1)}/${delay.toFixed(1)}s  fps:${fps.toFixed(0)}`,20,54); ctx.restore();
+  ctx.fillText(`seat:${((detection?.stableMs??0)/1000).toFixed(1)}/${delay.toFixed(1)}s  fps:${fps.toFixed(0)}`,20,54); ctx.restore();
 }
 
 /* ---------------- 메인 루프 ---------------- */
 let last=performance.now(), fps=60;
 function loop(now){
   const dt=Math.min(0.1,(now-last)/1000); last=now; fps=lerp(fps,1/Math.max(dt,0.001),0.05);
-  detect(now); update(now,dt);
+  camera.tick(now); detect(now); update(now);
   const t=(now-stateT)/1000;
   if(state===S.SHOW){ drawShow(now); }
   else {
@@ -623,11 +779,11 @@ function loop(now){
     if(capturePending){ takePhoto(); capturePending=false; shutterSound(); flash=1; setState(S.SHOW,now); }
     else {
       const s=Math.min(W,H);
-      if(state===S.IDLE && seat===0){ const a=0.6+0.4*Math.sin(now/600);
+      if(state===S.IDLE && !detection?.stableMs){ const a=0.6+0.4*Math.sin(now/600);
         centerText("의자에 앉아 혼례 사진을 찍어보세요", H*0.88, s*0.04, `rgba(240,225,195,${a})`, "#000");
         centerText("Sit on the chair for a wedding photo", H*0.93, s*0.022, `rgba(240,225,195,${a*0.7})`); }
       if(state===S.SEQ && count>0){
-        const ct=((t-(count===3?T.c3:count===2?T.c2:T.c1))%1+1)%1;
+        const ct=(((t-(count===3?T.c3:count===2?T.c2:T.c1))/(count===1?1:T.beat))%1+1)%1;
         centerText(String(count), H*0.42, s*(0.28-ct*0.06), count===1?`rgba(255,50,40,${1-ct*0.5})`:`rgba(255,245,220,${1-ct*0.6})`, count===1?"#f00":"#000");
       }
       if(state===S.SEQ && t>=T.announce && t<T.c3) centerText("사진 촬영을 시작합니다", H*0.14, s*0.045, "#f3e6c8", "#000");
@@ -635,54 +791,198 @@ function loop(now){
     }
   }
   if(flash>0){ ctx.fillStyle=`rgba(255,255,255,${flash})`; ctx.fillRect(0,0,W,H); flash=Math.max(0,flash-dt*2.2); }
-  if(CFG.debug || zoneEdit) drawDebug();
-  if(zoneDrag) { ctx.strokeStyle="#f60"; ctx.lineWidth=3; ctx.strokeRect(zoneDrag.x0,zoneDrag.y0,zoneDrag.x1-zoneDrag.x0,zoneDrag.y1-zoneDrag.y0); }
+  if(CFG.debug && !panel.hidden && panel.style.display==="block") drawDebug();
+  updatePanel(now);
   requestAnimationFrame(loop);
 }
 
 /* ---------------- UI ---------------- */
 const panel=$("#panel");
-function syncPanel(){ $("#mirror").checked=CFG.mirror; $("#dmin").value=CFG.dmin; $("#dmax").value=CFG.dmax; $("#lead").value=CFG.lead; $("#show").value=CFG.show;
-  $("#sepia").checked=CFG.sepia; $("#autosave").checked=CFG.autosave; $("#debug").checked=CFG.debug; $("#bgComp").checked=CFG.bgComp; $("#keepChair").checked=CFG.keepChair; }
-syncPanel();
-["mirror","sepia","autosave","debug","bgComp","keepChair"].forEach(id=>$("#"+id).addEventListener("change",e=>{ CFG[id]=e.target.checked; saveCfg(); }));
-["dmin","dmax","lead","show"].forEach(id=>$("#"+id).addEventListener("change",e=>{ CFG[id]=parseFloat(e.target.value)||DEF[id];
-  if(CFG.dmax<CFG.dmin) CFG.dmax=CFG.dmin; syncPanel(); saveCfg(); computeT(); delay=rnd(CFG.dmin,CFG.dmax); }));
-$("#cam").addEventListener("change",async e=>{ CFG.cam=e.target.value; saveCfg(); try{ await startCam(CFG.cam); }catch(err){ alert("카메라 전환 실패: "+err.message); } });
-const togglePanel=()=>{ const open=panel.style.display!=="block"; panel.style.display=open?"block":"none"; document.body.classList.toggle("panel-open",open); if(!open) zoneEdit=false; };
-let zoneEdit=false, zoneDrag=null, editKey="zone";
-$("#zoneBtn").onclick=()=>{ zoneEdit=true; editKey="zone"; };
-$("#chairBtn").onclick=()=>{ zoneEdit=true; editKey="chair"; };
+const cameraPreview=$("#cameraPreview"), previewCtx=cameraPreview.getContext("2d");
+const checks=["mirror","sepia","debug","bgComp","keepChair"];
+const values=["dmin","dmax","lead","beat","show","seatHold","exitHold","readyDelay","sensitivity","brightness","angle","upperWeight","hipWeight","kneeWeight"];
+const rectFields={x:$("#rectX"),y:$("#rectY"),w:$("#rectW"),h:$("#rectH")};
+const editTarget=()=>$("#rectTarget").value;
+const notify=message=>$("#notice").textContent=message;
+let drawing=false, drag=null, lastPanel=-Infinity, started=false, starting=false;
+
+function syncRect(){
+  for(const [key,node] of Object.entries(rectFields)) node.value=String(Math.round(CFG[editTarget()][key]*100));
+}
+function syncPanel(){
+  for(const id of checks) $("#"+id).checked=CFG[id];
+  for(const id of values) $("#"+id).value=CFG[id];
+  $("#customWeights").hidden=CFG.angle!=="custom";
+  syncRect(); syncPhoto();
+}
+function changeSetting(id,value){
+  CFG=normalizeSettings({...CFG,[id]:value});
+  if(["dmin","dmax"].includes(id)) delay=rnd(CFG.dmin,CFG.dmax);
+  if(["mirror","brightness","angle","sensitivity","seatHold","upperWeight","hipWeight","kneeWeight"].includes(id)) interruptConfirmation();
+  saveCfg(); syncPanel();
+}
+function interruptConfirmation(){
+  monitor.suspend(); detection=null;
+  if(captureCalibration){ captureCalibration=null; notify("감지 설정이 바뀌었습니다. 보정을 다시 시작하세요."); }
+}
+function assignRect(rect){
+  const key=editTarget(); CFG[key]=normalizeRect(rect,CFG[key]);
+  interruptConfirmation(); saveCfg(); syncRect();
+}
+function finishCalibration(result){
+  if(!result || !captureCalibration) return;
+  captureCalibration=null;
+  if(result.failed){ notify("보정에 실패했습니다. 의자 영역과 카메라 수신을 확인하고 다시 시도하세요."); return; }
+  const current=CFG.calibration?.key===analysisKey?CFG.calibration:null;
+  CFG=normalizeSettings({...CFG,calibration:{...current,...result,key:analysisKey}});
+  if(result.empty){ monitor.empty=CFG.calibration.empty; if(monitor.locked){ monitor.departureEvidence=true; storeTurn(); } }
+  if(result.seated) monitor.seated=CFG.calibration.seated;
+  monitor.suspend(); detection=null;
+  notify(result.empty?"빈 의자 기준을 저장했습니다. 다음으로 앉은 자세를 기록할 수 있습니다.":"착석 자세 기준을 저장했습니다. ‘착석 판정만 테스트’로 서기와 앉기를 비교하세요.");
+  saveCfg();
+}
+function teach(kind){
+  if(!started || !analysisKey || !camera.flowing(performance.now()) || aiState!=="ready") { notify("카메라 영상과 AI가 준비된 뒤 보정하세요."); return; }
+  if(state===S.SEQ || state===S.SHOW){ notify("현재 촬영이 끝난 뒤 보정하세요."); return; }
+  monitor.suspend(); detection=null;
+  captureCalibration=new CalibrationCapture(kind,analysisKey,performance.now());
+  notify(kind==="empty"?"빈 의자 상태에서 2초 정도 기다리세요.":"실제 관람 자세로 앉아 2초 정도 가만히 계세요.");
+}
+function setDrawing(active){ drawing=active; drag=null; cameraPreview.classList.toggle("editing",active); }
+function togglePanel(){
+  const open=panel.style.display!=="block";
+  panel.style.display=open?"block":"none";
+  document.body.classList.toggle("panel-open",open);
+  if(!open) setDrawing(false);
+  else { lastPanel=-Infinity; updatePanel(performance.now()); }
+}
+
+const reasons={dark:"영상이 너무 어두움",lighting:"급격한 조명 변화 · 잠시 보류",outside:"의자 범위 밖",standing:"기립 자세",posture:"착석 근거 부족 · 보정 또는 의자 영역 확인",weak:"착석 신뢰도가 기준보다 낮음",moving:"움직임이 큼",compact:"골반·무릎 위치와 의자 겹침",partial:"한쪽 무릎과 의자 점유 · 추가 유지 시간 확인",calibrated:"실제 착석 기준과 의자 점유 일치",height:"기립 대비 상체 높이 감소와 의자 점유", "no-person":"사람 없음", "checking-seat":"착석 자세 유지 시간 확인 중", "empty-reference":"빈 의자 기준이 없어 재촬영 대기 · 빈 의자 보정 필요", "still-present":"의자 구역에 사람이 남아 있음", "checking-exit":"빈 의자 유지 시간 확인 중", "exit-uncertain":"퇴장 증거 부족 · 조명 또는 의자 보정 확인", departed:"퇴장 확인 완료"};
+const phaseNames={empty:"사람 없음",person:"사람 감지",approach:"의자 영역 접근",candidate:"착석 후보",confirmed:"착석 확인",locked:"관객 퇴장 대기"};
+const cameraStates={off:"대기",connecting:"연결 중",live:"연결됨",recovering:"재연결 중",error:"오류"};
+const aiStates={off:"대기",loading:"불러오는 중",ready:"준비됨",error:"오류"};
+const percent=v=>Number.isFinite(v)?`${Math.round(v*100)}%`:"–";
+function updatePanel(now){
+  if(captureCalibration && now-captureCalibration.at>6000) finishCalibration({failed:true});
+  if(panel.style.display!=="block" || now-lastPanel<180) return;
+  lastPanel=now;
+  const seen=detection, live=camera.flowing(now), elapsed=(now-stateT)/1000;
+  const phase=[phaseNames[seen?.status]??"대기","연출 진행","촬영 결과","관객 퇴장 대기"][state];
+  const left=state===S.SEQ?(T[CUES[cueIdx]?.k]??T.shot)-elapsed:state===S.SHOW?showSeconds-elapsed:state===S.COOL?
+    (seen?.reason==="checking-exit"?CFG.exitHold-seen.emptyMs/1000:null):now<readyAt?(readyAt-now)/1000:seen?.stableMs?
+    Math.max(seen.seatRequired/1000,delay)-seen.stableMs/1000:null;
+  const aiFps=inferenceTimes.length>2 && now-lastGoodFrame<1000?(inferenceTimes.length-1)*1000/(inferenceTimes.at(-1)-inferenceTimes[0]):0;
+  const geometry=live?`${video.videoWidth}×${video.videoHeight} · ${camera.fps().toFixed(1)} FPS`:"–";
+  const reference=CFG.calibration?.key===analysisKey?CFG.calibration:null;
+  const calibration=reference?`${reference.empty?"빈 의자 저장됨":"빈 의자 미기록"} / ${reference.seated?"착석 저장됨":"착석 미기록"}`:
+    CFG.calibration?"이 카메라·방향·영역에 맞는 보정 필요":seen?.hasEmpty?"이 실행에서 빈 의자 확인됨":"미기록";
+  const pause=$("#seatTest").checked?"착석 판정 시험 중 · 자동 연출 정지":captureCalibration?"기준 기록 중 · 자동 연출 정지":drawing?"영역 편집 중 · 자동 연출 정지":"";
+  $("#technical").textContent=`카메라 ${cameraStates[camera.state]} · 영상 ${live?"수신 중":"없음"} · ${geometry}\nAI ${aiStates[aiState]} · ${aiFps.toFixed(1)} FPS\n사람 ${seen?.present?`감지 (${seen.active.length}명)`:"감지 안 됨"} · 의자 영역 ${seen?.inChair?"진입":"비어 있거나 미확인"}\n착석 ${percent(seen?.primary?.score)} / 기준 ${percent(seen?.threshold)} · 점유 ${percent(seen?.primary?.occupancy??seen?.foreground)}\n밝기 ${seen?`${Math.round(seen.level)}/255` : "–"} · 보정 ${calibration}\n${phase} · 다음 단계 ${left===null?"–":`${Math.max(0,left).toFixed(1)}초`}\n${pause||(!live?"영상 수신 대기":reasons[seen?.reason]??"AI 추론 대기")}${cameraError?"\n"+cameraError:""}${modelError?"\nAI 오류 · "+modelError:""}`;
+  if($("#cameraSettings").open) drawPreview(live);
+}
+function drawPreview(live){
+  const w=320,h=Math.max(1,Math.round(w*H/W));
+  if(cameraPreview.width!==w || cameraPreview.height!==h){ cameraPreview.width=w; cameraPreview.height=h; }
+  previewCtx.fillStyle="#000"; previewCtx.fillRect(0,0,w,h);
+  if(live){
+    const r=vrect(); previewCtx.save(); previewCtx.scale(w/W,h/H);
+    if(CFG.mirror){ previewCtx.translate(W,0); previewCtx.scale(-1,1); }
+    previewCtx.filter=`brightness(${CFG.brightness}%)`;
+    previewCtx.drawImage(video,r.dx,r.dy,r.dw,r.dh); previewCtx.restore();
+  }
+  for(const [key,color] of Object.entries({personZone:"#ccc",zone:"#ffcc49",chair:"#5ce3ff"})){
+    const z=CFG[key]; previewCtx.strokeStyle=color; previewCtx.lineWidth=key===editTarget()?2.5:1;
+    previewCtx.strokeRect(z.x*w,z.y*h,z.w*w,z.h*h);
+  }
+  if(drag){ previewCtx.strokeStyle="#f60"; previewCtx.strokeRect(drag.x*w,drag.y*h,(drag.x1-drag.x)*w,(drag.y1-drag.y)*h); }
+}
+
+for(const id of checks) $("#"+id).addEventListener("change",event=>changeSetting(id,event.target.checked));
+for(const id of values) $("#"+id).addEventListener("change",event=>changeSetting(id,id==="angle"?event.target.value:event.target.valueAsNumber));
+for(const [key,node] of Object.entries(rectFields)) node.addEventListener("change",()=>assignRect({...CFG[editTarget()],[key]:node.valueAsNumber/100}));
+$("#rectTarget").onchange=()=>{ setDrawing(false); syncRect(); };
+$("#drawRect").onclick=()=>{ setDrawing(!drawing); if(drawing) notify("카메라 미리보기에서 영역의 두 모서리 사이를 드래그하세요. 위치와 크기는 % 입력란에서도 바꿀 수 있습니다."); };
+function previewPoint(e){
+  const r=cameraPreview.getBoundingClientRect();
+  return {x:clamp((e.clientX-r.left)/r.width,0,1),y:clamp((e.clientY-r.top)/r.height,0,1)};
+}
+cameraPreview.onpointerdown=e=>{
+  if(!drawing || e.button!==0) return;
+  const p=previewPoint(e); drag={...p,x1:p.x,y1:p.y}; cameraPreview.setPointerCapture(e.pointerId);
+};
+cameraPreview.onpointermove=e=>{ if(drag){ const p=previewPoint(e); drag.x1=p.x; drag.y1=p.y; } };
+cameraPreview.onpointercancel=()=>setDrawing(false);
+cameraPreview.onpointerup=e=>{
+  if(!drag) return;
+  const p=previewPoint(e), w=Math.abs(p.x-drag.x), h=Math.abs(p.y-drag.y);
+  if(w>=.08 && h>=.08){ assignRect({x:Math.min(p.x,drag.x),y:Math.min(p.y,drag.y),w,h}); setDrawing(false); notify("영역을 저장했습니다."); }
+  else drag=null;
+};
+$("#teachEmpty").onclick=()=>teach("empty");
+$("#teachSeated").onclick=()=>teach("seated");
+$("#restore").onclick=()=>{
+  if(!confirm("카메라·보정과 사진관 설정을 기본값으로 복원할까요?")) return;
+  CFG=normalizeSettings(DEF); monitor.resetCamera(); interruptConfirmation();
+  delay=rnd(CFG.dmin,CFG.dmax); saveCfg(); syncPanel();
+  if(started) void reconnect();
+};
+$("#seatTest").onchange=()=>monitor.resetWindows();
+$("#cam").onchange=e=>{ CFG.cam=e.target.value; saveCfg(); if(started) void reconnect(); };
+$("#reconnect").onclick=()=>{ if(started) void reconnect(); else void boot(); };
+$("#restartAI").onclick=()=>{ if(started) void initPose(); else void boot(); };
 $("#testBtn").onclick=()=>startSeq(performance.now());
-cv.addEventListener("mousedown",e=>{ if(zoneEdit) zoneDrag={x0:e.clientX,y0:e.clientY,x1:e.clientX,y1:e.clientY}; });
-cv.addEventListener("mousemove",e=>{ if(zoneDrag){ zoneDrag.x1=e.clientX; zoneDrag.y1=e.clientY; } });
-addEventListener("mouseup",()=>{ if(!zoneDrag) return; const d=zoneDrag; zoneDrag=null;
-  const x=Math.min(d.x0,d.x1), y=Math.min(d.y0,d.y1), w=Math.abs(d.x1-d.x0), h=Math.abs(d.y1-d.y0);
-  if(w>20 && h>20){ CFG[editKey]={x:x/W,y:y/H,w:w/W,h:h/H}; saveCfg(); zoneEdit=false; } });
+$("#photoDownload").onclick=$("#operatorDownload").onclick=downloadPhoto;
+$("#viewResult").onclick=()=>{
+  if(!photoReady) return;
+  const preview=$("#operatorPhoto"); preview.hidden=!preview.hidden;
+  if(!preview.hidden){ preview.width=Math.min(420,photo.width); preview.height=Math.round(preview.width*photo.height/photo.width); preview.getContext("2d").drawImage(photo,0,0,preview.width,preview.height); }
+};
+$("#clearPhoto").onclick=()=>{ clearResult(); if(state===S.SHOW) setState(S.COOL,performance.now()); };
 addEventListener("keydown",e=>{
-  const k=e.key.toLowerCase(); if(e.target.tagName==="INPUT") return;
+  const k=e.key.toLowerCase();
+  if(e.repeat || e.ctrlKey || e.altKey || e.metaKey || (k!=="escape" && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName))) return;
   if(k==="s") togglePanel();
   else if(k==="f"){ if(!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{}); else document.exitFullscreen(); }
-  else if(k==="d"){ CFG.debug=!CFG.debug; saveCfg(); syncPanel(); }
-  else if(k==="t") startSeq(performance.now());
-  else if(k==="r") resetAll(performance.now());
+  else if(panel.style.display==="block"){
+    if(k==="d") changeSetting("debug",!CFG.debug);
+    else if(k==="t") startSeq(performance.now());
+    else if(k==="r" && started) resetAll(performance.now());
+    else if(k==="escape") togglePanel();
+  }
 });
+syncPanel();
 
 /* ---------------- 시작 ---------------- */
-$("#start").addEventListener("click", async ()=>{
+async function reconnect(){
+  interruptConfirmation();
+  await camera.start(CFG.cam);
+  await listCams().catch(()=>{});
+}
+async function boot(){
+  if(started || starting) return;
+  starting=true;
   const msg=$("#msg"); msg.style.color="#e9dcc3"; msg.textContent="카메라와 인식 모델을 불러오는 중…";
   try{
     actx = actx || new (window.AudioContext||window.webkitAudioContext)(); await actx.resume();
     try{ speechSynthesis.speak(new SpeechSynthesisUtterance(" ")); }catch(e){}
-    try{ await startCam(CFG.cam); }catch(e){ await startCam(""); }
-    await listCams();
-    await initPose();
-    await waitForWeddingMusic();
+    await Promise.all([reconnect(),initPose(),waitForWeddingMusic()]);
     $("#start").style.display="none";
     document.documentElement.requestFullscreen?.().catch(()=>{});
-    stateT=performance.now(); requestAnimationFrame(loop);
-  }catch(err){ msg.style.color="#f08a7a"; msg.textContent="시작 실패: "+(err.message||err)+" (카메라 권한과 인식 모델을 확인하세요)"; console.error(err); }
+    if(camera.state!=="live" || aiState!=="ready"){
+      notify(cameraError || "AI 모델이 준비되지 않았습니다. 연결 및 AI 상태를 확인하세요.");
+      if(panel.style.display!=="block") togglePanel();
+    }
+    started=true; stateT=performance.now(); requestAnimationFrame(loop);
+  }catch(err){ msg.style.color="#f08a7a"; msg.textContent="시작 실패 · "+(err.message||err); }
+  finally{ starting=false; }
+}
+$("#start").addEventListener("click",boot);
+navigator.mediaDevices?.addEventListener("devicechange",()=>{
+  void listCams().catch(()=>{});
+  if(started && camera.state==="error") void reconnect();
 });
+addEventListener("pagehide",()=>camera.stop());
+addEventListener("pageshow",event=>{ if(event.persisted && started) void reconnect(); });
 </script>
 </body>
 </html>
