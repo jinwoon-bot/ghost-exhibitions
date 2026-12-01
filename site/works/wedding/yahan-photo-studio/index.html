@@ -236,6 +236,10 @@
     <canvas id="operatorPhoto" aria-label="최근 촬영 사진" hidden></canvas>
     <button id="operatorDownload" class="sub" disabled>현재 사진 JPG 다운로드</button>
     <button id="clearPhoto" class="sub" disabled>현재 촬영 결과 초기화</button>
+    <div id="qrControls" hidden>
+      <div class="row"><button id="operatorQr" type="button" disabled>관객 사진 QR 발급</button><a id="qrLink" target="_blank" rel="noopener noreferrer" hidden>휴대폰 사진 페이지</a></div>
+      <output id="qrStatus" class="muted" aria-live="polite"></output>
+    </div>
     <small>JPG는 다운로드 버튼을 한 번 눌렀을 때만 저장됩니다.</small>
   </details>
 </div>
@@ -249,6 +253,7 @@ import {allowAutomatic,demoTitles,demoViews,displayDefaults,OutputRegistry,stage
 import {actorAspect,actorFrames,HOLD_T,PHOTO_FRAME_T,REVEAL_FROM,REVEAL_RATE,studioTiming} from "./studio-timeline.mjs";
 import {createStudioDirector} from "./director.mjs";
 import {drawWeddingPrint} from "./result-print.mjs";
+import {checkPhotoShare,issuePhotoShare,usesLocalPhotoShare} from "./photo-share.mjs";
 
 /* ---------------- 설정 ---------------- */
 let CFG = loadSettings(localStorage);
@@ -278,6 +283,7 @@ if(splitMode){
   $("#timingControls").append($("#timingSettings"));
   $("#timingSettings").open=true;
   $("#photoControls").append($("#photoSettings"));
+  $("#photoControls").before($("#qrControls"));
   $("#manualScene").append($("#testBtn"));
 }
 let W, H, DPR;
@@ -695,6 +701,7 @@ const P={ cx:0, sw:0, top:0, init:false };
 let entranceAnchor=P;
 const photo=document.createElement("canvas"), pctx=photo.getContext("2d");
 let photoReady=false, photoId=0, downloadState="new", savedAt=null;
+let qrAvailable=false, qrPending=false, issuedPhoto=null, qrExpiryTimer=null;
 
 function setState(s,now){ state=s; stateT=now; syncPhoto(); director?.record(["관객 대기","연출 시작","촬영 결과 표시","관객 퇴장 대기"][s]); }
 const CUES=[
@@ -901,11 +908,34 @@ function syncPhoto(){
   button.textContent=downloadState==="done"?"사진 다운로드 완료":downloadState==="pending"?"사진 저장 준비 중…":"사진 JPG 다운로드";
   operator.textContent=downloadState==="done"?"현재 사진 다운로드 완료":"현재 사진 JPG 다운로드";
   $("#viewResult").disabled=$("#clearPhoto").disabled=!photoReady;
+  $("#operatorQr").disabled=!qrAvailable || !photoReady || qrPending || Boolean(issuedPhoto);
+  const link=$("#qrLink"); link.hidden=!issuedPhoto;
+  if(issuedPhoto) link.href=issuedPhoto.url; else link.removeAttribute("href");
 }
 function clearResult(){
   photoId++; photoReady=false; savedAt=null; photo.width=1; photo.height=1;
+  clearTimeout(qrExpiryTimer);
+  qrPending=false; issuedPhoto=null;
+  if(qrAvailable) $("#qrStatus").textContent="촬영 뒤 QR을 발급하면 관객이 같은 Wi-Fi에서 사진을 저장할 수 있습니다.";
   const preview=$("#operatorPhoto"); preview.hidden=true; preview.width=1; preview.height=1;
   syncPhoto();
+}
+async function generatePhotoQR(event){
+  if(!event.isTrusted || !qrAvailable || !photoReady || qrPending || issuedPhoto) return;
+  const id=photoId, status=$("#qrStatus");
+  qrPending=true; status.textContent="현재 사진의 QR을 만들고 있습니다…"; syncPhoto();
+  try{
+    const share=await issuePhotoShare(photo,()=>id===photoId);
+    if(!share || id!==photoId) return;
+    issuedPhoto=share;
+    if(state===S.SHOW) showSeconds=Math.max(showSeconds,(performance.now()-stateT)/1000+12);
+    status.textContent="사진 QR을 발급했습니다. 같은 Wi-Fi에서 10분 안에 저장할 수 있습니다.";
+    qrExpiryTimer=setTimeout(()=>{
+      if(id!==photoId) return;
+      issuedPhoto=null; status.textContent="사진 QR이 만료됐습니다."; syncPhoto();
+    },Math.max(0,share.expiresAt-Date.now()));
+  }catch(error){ if(id===photoId) status.textContent=error.message||"사진 QR을 만들 수 없습니다."; }
+  finally{ if(id===photoId){ qrPending=false; syncPhoto(); } }
 }
 function downloadPhoto(event){
   if(!event.isTrusted || !photoReady || downloadState!=="new") return;
@@ -933,7 +963,8 @@ function paintCountdown(target,width,height,t,timing,digit){
   centerText(String(digit),height*.42,Math.min(width,height)*(.28-ct*.06),color,digit===1?"#f00":"#000",target,width);
 }
 function drawShow(now){
-  drawWeddingPrint(ctx,W,H,photoReady?photo:null,Math.max(0,Math.ceil(showSeconds-(now-stateT)/1000)));
+  const qr=issuedPhoto?.expiresAt>Date.now()?issuedPhoto.bitmap:null;
+  drawWeddingPrint(ctx,W,H,photoReady?photo:null,Math.max(0,Math.ceil(showSeconds-(now-stateT)/1000)),qr,splitMode && CFG.outputMode==="pair");
 }
 function rehearseMedia(frame,playing){
   for(const [kind,src] of Object.entries(VID_SRC)){
@@ -1234,6 +1265,15 @@ $("#reconnect").onclick=()=>{ if(started) void reconnect(); else void boot(); };
 $("#restartAI").onclick=()=>{ if(started) void initPose(); else void boot(); };
 $("#testBtn").onclick=()=>startSeq(performance.now());
 $("#photoDownload").onclick=$("#operatorDownload").onclick=downloadPhoto;
+$("#operatorQr").onclick=generatePhotoQR;
+if(usesLocalPhotoShare()){
+  $("#qrControls").hidden=false;
+  void checkPhotoShare().then(data=>{
+    qrAvailable=data.available===true;
+    $("#qrStatus").textContent="촬영 뒤 관객 사진 QR을 발급할 수 있습니다.";
+    syncPhoto();
+  }).catch(error=>{ $("#qrStatus").textContent=error.message; });
+}
 $("#viewResult").onclick=()=>{
   if(!photoReady) return;
   const preview=$("#operatorPhoto"); preview.hidden=!preview.hidden;
