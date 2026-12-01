@@ -149,6 +149,7 @@
             <label>상하 % <input id="displayY" type="number" min="-20" max="20" step="1"></label>
           </div>
           <button id="resetDisplay" type="button">선택한 출력 조정 초기화</button>
+          <p class="muted">인물 전신이 들어오도록 작품 화면의 확대와 이동을 자동으로 조정합니다.</p>
         </details>
       </section>
     </div>
@@ -245,7 +246,7 @@ import {clamp, defaults as DEF, loadSettings, loadTurn, normalizeRect, normalize
 import {CalibrationCapture, measurePeople, SAMPLE_W, SAMPLE_H, SeatingMonitor} from "./seating.mjs";
 import {ExhibitionCamera} from "./camera.mjs";
 import {allowAutomatic,demoTitles,demoViews,displayDefaults,OutputRegistry,stageSize} from "./output.mjs";
-import {actorFrames,HOLD_T,PHOTO_FRAME_T,REVEAL_FROM,REVEAL_RATE,studioTiming} from "./studio-timeline.mjs";
+import {actorAspect,actorFrames,HOLD_T,PHOTO_FRAME_T,REVEAL_FROM,REVEAL_RATE,studioTiming} from "./studio-timeline.mjs";
 import {createStudioDirector} from "./director.mjs";
 import {drawWeddingPrint} from "./result-print.mjs";
 
@@ -836,13 +837,15 @@ function drawFig(kind,x,top,h,ghost,alpha,now,flick,steady,ctx,media,brightness)
     // 디코딩이 잠깐 늦어도 마지막 프레임을 유지(캐시)
     if(!vid._c){ vid._c=document.createElement("canvas"); vid._c.width=400; vid._c.height=720; vid._cx=vid._c.getContext("2d"); vid._ok=false; }
     if(vid.readyState>=2){ vid._cx.clearRect(0,0,400,720); vid._cx.drawImage(vid,0,0,400,720); vid._ok=true; }
-    // 영상 프레임: 400x720, 인물은 세로 6~696px
-    const dh=h*720/690, dw=dh*400/720, br=ghost||alpha<1?1:1+Math.sin(t*1.2+(kind==="bride"?1.3:0))*0.002;
+    const dw=h*actorAspect, br=ghost||alpha<1?1:1+Math.sin(t*1.2+(kind==="bride"?1.3:0))*0.002;
     ctx.translate(x, top+h); ctx.scale(1,br);
     if(ghost && flick) ctx.globalAlpha=alpha*(0.45+Math.random()*0.55);
-    if(still||vid._ok) ctx.drawImage(still||vid._c,-dw/2,-h-dh*6/720,dw,dh);
+    if(still||vid._ok) ctx.drawImage(still||vid._c,-dw/2,-h,dw,h);
   }
-  else if(im){ const w=h*im.width/im.height; ctx.drawImage(im,x-w/2,top,w,h); }
+  else if(im){
+    const scale=Math.min(h/im.height,h*actorAspect/im.width), w=im.width*scale, height=im.height*scale;
+    ctx.drawImage(im,x-w/2,top+h-height,w,height);
+  }
   else { ctx.translate(x,top); ctx.scale(h,h); (kind==="groom"?groomShape:brideShape)(ctx,ghost,t); }
   ctx.restore();
 }
@@ -872,7 +875,7 @@ function drawCharacters(now,t,ghost,steady){
   const follow=clamp((t-T.appearEnd)/1.2,0,1);
   const transition=follow*follow*(3-2*follow);
   const anchor={cx:lerp(entranceAnchor.cx,P.cx,transition),sw:lerp(entranceAnchor.sw,P.sw,transition),top:lerp(entranceAnchor.top,P.top,transition)};
-  paintActors(ctx,VID,actorFrames(T,W,H,anchor,t,gt,sceneActors,sceneSwap),now,gt,steady);
+  paintActors(ctx,VID,actorFrames(T,W,H,anchor,t,gt,sceneActors,sceneSwap,splitMode && CFG.outputMode==="pair"),now,gt,steady);
 }
 function glitch(n,target=ctx,source=cv,width=W,height=H,pixelRatio=DPR){
   const scale=height/H;
@@ -958,7 +961,7 @@ function drawRehearsal(frame,schedule,playing){
   const ghost=frame.ghostTime!==null, inResult=frame.phase.key==="result";
   const shot=frame.phase.key==="shot", after=ghost && (shot || inResult || frame.ghostTime>=.45 || Math.random()<.55);
   rehearseMedia(frame,playing);
-  const actors=actorFrames(timing,width,height,anchor,inResult?timing.shot:frame.t,inResult?timing.shot-timing.c1:frame.ghostTime,CFG.actorLayout,CFG.swapActors);
+  const actors=actorFrames(timing,width,height,anchor,inResult?timing.shot:frame.t,inResult?timing.shot-timing.c1:frame.ghostTime,CFG.actorLayout,CFG.swapActors,CFG.outputMode==="pair");
   function paint(){
     target.fillStyle="#080605"; target.fillRect(0,0,width,height);
     target.save();
@@ -1307,7 +1310,7 @@ function updateOutputStatus(now,force=false){
   $("#armOutput").textContent=armed?"자동 촬영 일시정지":"자동 촬영 시작";
   $("#blackout").ariaPressed=String(blackout);
   $("#blackout").textContent=blackout?"암전 해제 (B)":"즉시 암전 (B)";
-  $("#stageFormat").disabled=$("#stageQuality").disabled=state===S.SEQ || state===S.SHOW;
+  $("#stageFormat").disabled=$("#stageQuality").disabled=$("#outputMode").disabled=state===S.SEQ || state===S.SHOW;
 }
 function toggleBlackout(){ blackout=!blackout; director?.record(blackout?"빔 암전":"빔 암전 해제"); updateOutputStatus(performance.now(),true); }
 function showOutput(view){
@@ -1357,7 +1360,7 @@ if(splitMode){
   for(const button of document.querySelectorAll("[data-output]")) button.onclick=()=>showOutput(button.dataset.output);
   for(const button of document.querySelectorAll("[data-demo]")) button.onclick=()=>showDemo(button.dataset.demo);
   for(const id of outputConfigFields) $("#"+id).onchange=event=>{
-    if(id!=="outputMode" && (state===S.SEQ || state===S.SHOW)){ syncOutputSettings(); return; }
+    if(state===S.SEQ || state===S.SHOW){ syncOutputSettings(); return; }
     CFG=normalizeSettings({...CFG,[id]:event.target.value});
     if(id!=="outputMode"){ resize(); P.init=false; interruptConfirmation(); }
     if(id==="outputMode"){ armed=false; outputNotice(CFG.outputMode==="pair"?"빔 두 대가 가로로 붙어 있다면 작품 비율 32:9를 사용할 수 있습니다.":""); }
@@ -1382,7 +1385,7 @@ function applyDirectorSettings(value){
   const previous=CFG, next=normalizeSettings(value);
   const cameraChanged=next.cam!==previous.cam || next.cameraQuality!==previous.cameraQuality;
   const sizeChanged=next.stageFormat!==previous.stageFormat || next.stageQuality!==previous.stageQuality;
-  if((cameraChanged||sizeChanged) && (state===S.SEQ || state===S.SHOW)){
+  if((cameraChanged || sizeChanged || next.outputMode!==previous.outputMode) && (state===S.SEQ || state===S.SHOW)){
     $("#profileStatus").textContent="현재 촬영이 끝난 뒤 이 설정을 적용하세요."; return false;
   }
   CFG=next;

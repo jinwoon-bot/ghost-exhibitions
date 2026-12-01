@@ -90,10 +90,10 @@ export function createStudioDirector($,{settings,apply,changeActor,draw,stopMedi
   };
 
   function placeHandles({actors:figures,width,height}){
-    for(const {kind,x,top,h} of figures){
+    for(const {kind,x,top,h,width:figureWidth} of figures){
       const {move,resize}=handles[kind];
-      Object.assign(move.style,{left:`${x/width*100}%`,top:`${top/height*100}%`,width:`${h*.42/width*100}%`,height:`${h/height*100}%`});
-      resize.style.left=`${Math.max(2,Math.min(98,(x+h*.21)/width*100))}%`;
+      Object.assign(move.style,{left:`${x/width*100}%`,top:`${top/height*100}%`,width:`${figureWidth/width*100}%`,height:`${h/height*100}%`});
+      resize.style.left=`${Math.max(2,Math.min(98,(x+figureWidth/2)/width*100))}%`;
       resize.style.top=`${Math.max(4,Math.min(97,(top+h)/height*100))}%`;
     }
   }

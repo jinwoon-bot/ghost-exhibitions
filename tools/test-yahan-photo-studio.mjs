@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import vm from 'node:vm';
 import {ExhibitionCamera} from '../site/works/wedding/yahan-photo-studio/camera.mjs';
 import {allowAutomatic,composition,demoPanels,displayDefaults,OutputRegistry,stageSize} from '../site/works/wedding/yahan-photo-studio/output.mjs';
-import {actorFrames,PreviewClock,previewAudioCues,previewFrame,previewSchedule,studioTiming} from '../site/works/wedding/yahan-photo-studio/studio-timeline.mjs';
+import {actorAspect,actorFrames,PreviewClock,previewAudioCues,previewFrame,previewSchedule,protectedStageInsets,studioTiming} from '../site/works/wedding/yahan-photo-studio/studio-timeline.mjs';
 import {portableStudioSettings} from '../site/works/wedding/yahan-photo-studio/director.mjs';
 import {printGeometry} from '../site/works/wedding/yahan-photo-studio/result-print.mjs';
 import {CalibrationCapture, measurePeople, SAMPLE_W, SAMPLE_H, SeatingMonitor} from '../site/works/wedding/yahan-photo-studio/seating.mjs';
@@ -226,17 +226,40 @@ test('director player follows the photo studio cues, seeks, pauses and loops ind
   clock.stop(); assert.equal(clock.state,'idle');
 });
 
-test('default actor geometry retains both original anchors, with independent layout adjustments',()=>{
+test('full-frame actors keep their aspect and respond independently to layout adjustments',()=>{
   const cfg=normalizeSettings({}); const t=studioTiming(cfg), width=1280,height=720;
   const pose={cx:640,sw:140,top:200};
   const frames=actorFrames(t,width,height,pose,t.announce,null,cfg.actorLayout,false);
-  const h=height*1.02-(pose.top-pose.sw*.5), gap=pose.sw*.75+h*.46*.42;
-  assert.ok(Math.abs(frames[0].x-(pose.cx-gap))<1e-7 && Math.abs(frames[1].x-(pose.cx+gap))<1e-7);
-  assert.equal(frames[0].h,h);
+  assert.equal(frames[0].h,frames[1].h);
+  assert.equal(frames[0].width/frames[0].h,actorAspect);
+  assert.ok(frames[0].x<pose.cx && frames[1].x>pose.cx);
   const edit=normalizeSettings({actorLayout:{groom:{x:10,scale:110}},swapActors:true});
   const moved=actorFrames(t,width,height,pose,t.announce,null,edit.actorLayout,edit.swapActors);
   assert.ok(Math.abs(moved[0].x-(frames[1].x+128))<1e-7);
   assert.equal(moved[1].x,frames[0].x);
+  assert.ok(moved[0].h>frames[1].h && moved[0].top<moved[1].top);
+});
+
+test('actors fit head to toe at extreme offsets in every stage format and inside their own split output',()=>{
+  const t=studioTiming(normalizeSettings({}));
+  for(const format of ['standard','classic','portrait','wide']){
+    const {width,height}=stageSize(format,'low');
+    for(const split of [false,true]) for(const cx of [width*.08,width*.48,width*.92]){
+      const pose={cx,sw:width*.4,top:-height*.1};
+      for(const swap of [false,true]) for(const y of [-30,30]){
+        const layout={groom:{x:30,y,scale:150,brightness:100},bride:{x:-30,y:-y,scale:150,brightness:100}};
+        const frames=actorFrames(t,width,height,pose,t.shot,1,layout,swap,split);
+        for(const frame of frames){
+          assert.ok(frame.h>0 && frame.x-frame.width/2>=0 && frame.x+frame.width/2<=width);
+          assert.ok(frame.top>height*.04 && frame.top+frame.h<height*.95);
+        }
+        if(split){
+          const [left,right]=swap?frames.toReversed():frames;
+          assert.ok(left.x+left.width/2<width/2 && right.x-right.width/2>width/2);
+        }
+      }
+    }
+  }
 });
 
 test('rehearsal sound cues follow photo studio music, countdown, reveal and shutter without replaying skipped cues',()=>{
@@ -336,6 +359,17 @@ test('4:3 and vertical output can fit, crop and position independently',()=>{
   assert.equal(cfg.displays.right.x,0);
   assert.equal(cfg.displays.right.zoom,130);
   assert.equal(cfg.cameraQuality,'low');
+});
+
+test('protected programme fits in the projector viewport even with cover, zoom and maximum offset',()=>{
+  for(const view of ['combined','left','right']) for(const [w,h] of [[1920,1080],[560,1000],[800,600],[321,640]]){
+    const rect=composition(view,2560,720,w,h,{...displayDefaults,fit:'cover',zoom:130,x:20,y:-20},true);
+    const scale=rect.dw/rect.sw, epsilon=1e-7;
+    assert.ok(rect.dx+rect.dw*protectedStageInsets.x>=-epsilon);
+    assert.ok(rect.dx+rect.dw*(1-protectedStageInsets.x)<=w+epsilon);
+    assert.ok(rect.dy+720*scale*protectedStageInsets.top>=-epsilon);
+    assert.ok(rect.dy+720*scale*(1-protectedStageInsets.bottom)<=h+epsilon);
+  }
 });
 
 test('live capture requires the selected projection set; blackout, guide and missing views pause only new triggers',()=>{

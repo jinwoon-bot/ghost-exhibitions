@@ -9,12 +9,22 @@ const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
 const smooth=(a,b,t)=>{ const k=clamp((t-a)/(b-a),0,1); return k*k*(3-2*k); };
 export const actors=['groom','bride'];
 export const actorDefaults={x:0,y:0,scale:100,brightness:100};
+export const actorAspect=400/720;
+export const protectedStageInsets={x:.022,top:.022,bottom:.035};
 
-export function actorFrames(timing,width,height,anchor,t,ghostTime,layout,swap) {
-  const size=clamp(height*1.02-(anchor.top-anchor.sw*.5),height*.45,height*1.15);
-  const top=height*1.02-size, w=size*.46, gap=anchor.sw*.75+w*.42;
+export function actorFrames(timing,width,height,anchor,t,ghostTime,layout,swap,splitOutput=false) {
+  const guard=height*.028;
+  const edge=(splitOutput?width/2:width)*protectedStageInsets.x+guard;
+  const highest=height*protectedStageInsets.top+guard;
+  const floor=height*(1-protectedStageInsets.bottom)-guard;
+  const restingFeet=floor-height*.022;
+  const size=clamp(restingFeet-(anchor.top-anchor.sw*.5),height*.42,floor-highest);
+  const gap=anchor.sw*.75+size*actorAspect*.35;
+  // Each actor gets a complete frame on their side of the visitor or on their own projector.
+  const seam=splitOutput?Math.floor(width/2):clamp(anchor.cx,width*.29,width*.71);
+  const innerGap=Math.min(edge,width*.065);
   const alpha=smooth(timing.appear,timing.appearEnd,t);
-  let xLeft=clamp(anchor.cx-gap,w*.3,width-w*.3), xRight=clamp(anchor.cx+gap,w*.3,width-w*.3);
+  let xLeft=anchor.cx-gap, xRight=anchor.cx+gap;
   if(ghostTime!==null){
     const lean=smooth(0,.6,ghostTime)*.14;
     xLeft+=(anchor.cx-xLeft)*lean; xRight+=(anchor.cx-xRight)*lean;
@@ -22,9 +32,11 @@ export function actorFrames(timing,width,height,anchor,t,ghostTime,layout,swap) 
   return actors.map((kind,index)=>{
     const adjusted=layout?.[kind]??actorDefaults;
     const left=Boolean(index)===Boolean(swap);
-    const h=size*adjusted.scale/100;
-    return {kind,alpha,x:(left?xLeft:xRight)+adjusted.x*width/100,
-      top:top+size-h+adjusted.y*height/100,h,brightness:adjusted.brightness};
+    const low=left?edge:seam+innerGap, high=left?seam-innerGap:width-edge;
+    const h=Math.min(size*adjusted.scale/100,floor-highest,(high-low)/actorAspect);
+    const half=h*actorAspect/2;
+    return {kind,alpha,x:clamp((left?xLeft:xRight)+adjusted.x*width/100,low+half,high-half),
+      top:clamp(restingFeet-h+adjusted.y*height/100,highest,floor-h),h,width:h*actorAspect,brightness:adjusted.brightness};
   });
 }
 
