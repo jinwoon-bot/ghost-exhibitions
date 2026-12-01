@@ -9,7 +9,7 @@
   야한(夜限) 사진관 (Ghost Wedding Photo)
   neumediaworks × 동명갤러리 귀신실
 
-  [흐름] 의자에 앉음 → 3~5초 후 혼례 음악 → 양옆에서 신랑·신부 등장(얼굴 안 보임) → 앉은 사람 곁으로 걸어옴
+  [흐름] 의자에 앉음 → 3~5초 후 혼례 음악 → 앉은 사람 양옆에서 신랑·신부가 서서히 등장(얼굴 안 보임)
          → "사진 촬영을 시작합니다. 셋, 둘, 하나" → '하나'에서 귀신으로 변신 → 찰칵 → 사진 20초 표시 → 자리 비우면 다음 관람객
 
   [에셋 교체] index.html 옆에 assets 폴더를 만들고 아래 파일을 넣으면 자동으로 교체됩니다 (없으면 내장 그림·합성음 사용)
@@ -247,6 +247,7 @@ import {ExhibitionCamera} from "./camera.mjs";
 import {allowAutomatic,demoTitles,demoViews,displayDefaults,OutputRegistry,stageSize} from "./output.mjs";
 import {actorFrames,HOLD_T,PHOTO_FRAME_T,REVEAL_FROM,REVEAL_RATE,studioTiming} from "./studio-timeline.mjs";
 import {createStudioDirector} from "./director.mjs";
+import {drawWeddingPrint} from "./result-print.mjs";
 
 /* ---------------- 설정 ---------------- */
 let CFG = loadSettings(localStorage);
@@ -690,6 +691,7 @@ let state=monitor.locked?S.COOL:S.IDLE, stateT=0, delay=rnd(CFG.dmin,CFG.dmax), 
 let cueIdx=0, count=0, ghostT=-1, flash=0, capturePending=false;
 let sceneActors=CFG.actorLayout, sceneSwap=CFG.swapActors;
 const P={ cx:0, sw:0, top:0, init:false };
+let entranceAnchor=P;
 const photo=document.createElement("canvas"), pctx=photo.getContext("2d");
 let photoReady=false, photoId=0, downloadState="new", savedAt=null;
 
@@ -706,6 +708,7 @@ function startSeq(now){
   if(!started || state===S.SEQ || state===S.SHOW) return;
   claimSound("live");
   if(!P.init){ P.cx=W/2; P.sw=W*0.12; P.top=H*0.3; P.init=true; }
+  entranceAnchor={cx:P.cx,sw:P.sw,top:P.top};
   computeT(); showSeconds=CFG.show; sceneActors=CFG.actorLayout; sceneSwap=CFG.swapActors;
   monitor.lock(); storeTurn(); clearResult();
   cueIdx=0; count=0; ghostT=-1; capturePending=false; vidHold(); setState(S.SEQ,now);
@@ -834,7 +837,7 @@ function drawFig(kind,x,top,h,ghost,alpha,now,flick,steady,ctx,media,brightness)
     if(!vid._c){ vid._c=document.createElement("canvas"); vid._c.width=400; vid._c.height=720; vid._cx=vid._c.getContext("2d"); vid._ok=false; }
     if(vid.readyState>=2){ vid._cx.clearRect(0,0,400,720); vid._cx.drawImage(vid,0,0,400,720); vid._ok=true; }
     // 영상 프레임: 400x720, 인물은 세로 6~696px
-    const dh=h*720/690, dw=dh*400/720, br=ghost?1:1+Math.sin(t*1.2+(kind==="bride"?1.3:0))*0.002;
+    const dh=h*720/690, dw=dh*400/720, br=ghost||alpha<1?1:1+Math.sin(t*1.2+(kind==="bride"?1.3:0))*0.002;
     ctx.translate(x, top+h); ctx.scale(1,br);
     if(ghost && flick) ctx.globalAlpha=alpha*(0.45+Math.random()*0.55);
     if(still||vid._ok) ctx.drawImage(still||vid._c,-dw/2,-h-dh*6/720,dw,dh);
@@ -866,7 +869,10 @@ function paintActors(target,media,frames,now,gt,steady){
 }
 function drawCharacters(now,t,ghost,steady){
   const gt=ghost?(now-ghostT)/1000:null;
-  paintActors(ctx,VID,actorFrames(T,W,H,P,t,gt,sceneActors,sceneSwap),now,gt,steady);
+  const follow=clamp((t-T.appearEnd)/1.2,0,1);
+  const transition=follow*follow*(3-2*follow);
+  const anchor={cx:lerp(entranceAnchor.cx,P.cx,transition),sw:lerp(entranceAnchor.sw,P.sw,transition),top:lerp(entranceAnchor.top,P.top,transition)};
+  paintActors(ctx,VID,actorFrames(T,W,H,anchor,t,gt,sceneActors,sceneSwap),now,gt,steady);
 }
 function glitch(n,target=ctx,source=cv,width=W,height=H,pixelRatio=DPR){
   const scale=height/H;
@@ -924,21 +930,7 @@ function paintCountdown(target,width,height,t,timing,digit){
   centerText(String(digit),height*.42,Math.min(width,height)*(.28-ct*.06),color,digit===1?"#f00":"#000",target,width);
 }
 function drawShow(now){
-  drawResult(ctx,W,H,photoReady?photo:null,Math.max(0,Math.ceil(showSeconds-(now-stateT)/1000)));
-}
-function drawResult(ctx,W,H,photo,remain){
-  ctx.fillStyle="#0a0605"; ctx.fillRect(0,0,W,H);
-  if(!photo) return;
-  const maxW=W*0.8, maxH=H*0.72, ar=W/H; let pw=maxW, ph=pw/ar; if(ph>maxH){ ph=maxH; pw=ph*ar; }
-  const pad=Math.min(W,H)*0.02, x=(W-pw)/2, y=H*0.06;
-  ctx.fillStyle="#efe6d2"; ctx.fillRect(x-pad,y-pad,pw+pad*2,ph+pad*4.2);
-  ctx.drawImage(photo,x,y,pw,ph);
-  ctx.save(); ctx.font=`600 ${Math.round(pad*1.3)}px "Noto Serif KR",serif`; ctx.fillStyle="#3a2a1a"; ctx.textAlign="center"; ctx.textBaseline="middle";
-  ctx.fillText("야한(夜限) 사진관 — 동명갤러리 귀신실", W/2, y+ph+pad*1.6); ctx.restore();
-  const s=Math.min(W,H);
-  centerText("지금 화면을 휴대폰으로 찍어가세요", H*0.9, s*0.042, "#f3e6c8", "#000",ctx,W);
-  centerText("Take a photo of the screen with your phone", H*0.95, s*0.022, "rgba(243,230,200,.7)",null,ctx,W);
-  ctx.save(); ctx.font=`700 ${s*0.05}px serif`; ctx.fillStyle="#d9b06b"; ctx.textAlign="right"; ctx.textBaseline="top"; ctx.fillText(remain,W-pad*2,pad*2); ctx.restore();
+  drawWeddingPrint(ctx,W,H,photoReady?photo:null,Math.max(0,Math.ceil(showSeconds-(now-stateT)/1000)));
 }
 function rehearseMedia(frame,playing){
   for(const [kind,src] of Object.entries(VID_SRC)){
@@ -981,7 +973,7 @@ function drawRehearsal(frame,schedule,playing){
   if(inResult){
     const key=JSON.stringify([width,height,CFG.actorLayout,CFG.swapActors,CFG.sepia,Boolean(A.img.bg_after),photoFrames.size]);
     if(sampleKey!==key){ paint(); finishPrint(canvas,samplePrint,samplePrintCtx); sampleKey=key; }
-    drawResult(target,width,height,samplePrint,Math.max(0,Math.ceil(schedule.show-frame.position+schedule.result)));
+    drawWeddingPrint(target,width,height,samplePrint,Math.max(0,Math.ceil(schedule.show-frame.position+schedule.result)));
   }else{
     sampleKey=""; paint();
     const size=Math.min(width,height);

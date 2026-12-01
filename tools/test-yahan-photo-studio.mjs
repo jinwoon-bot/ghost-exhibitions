@@ -6,6 +6,7 @@ import {ExhibitionCamera} from '../site/works/wedding/yahan-photo-studio/camera.
 import {allowAutomatic,composition,demoPanels,displayDefaults,OutputRegistry,stageSize} from '../site/works/wedding/yahan-photo-studio/output.mjs';
 import {actorFrames,PreviewClock,previewAudioCues,previewFrame,previewSchedule,studioTiming} from '../site/works/wedding/yahan-photo-studio/studio-timeline.mjs';
 import {portableStudioSettings} from '../site/works/wedding/yahan-photo-studio/director.mjs';
+import {printGeometry} from '../site/works/wedding/yahan-photo-studio/result-print.mjs';
 import {CalibrationCapture, measurePeople, SAMPLE_W, SAMPLE_H, SeatingMonitor} from '../site/works/wedding/yahan-photo-studio/seating.mjs';
 import {loadSettings, loadTurn, normalizeSettings, settingsKey} from '../site/works/wedding/yahan-photo-studio/settings.mjs';
 
@@ -204,7 +205,7 @@ test('timing adjustments preserve default cues, count spacing and reveal-to-shut
   const html=await readFile(new URL('../site/works/wedding/yahan-photo-studio/index.html',import.meta.url),'utf8');
   const code=html.match(/const T = \{\};[\s\S]+?\ncomputeT\(\);/)[0];
   const get=cfg=>JSON.parse(vm.runInNewContext(`${code}\nJSON.stringify(T)`,{CFG:normalizeSettings(cfg),studioTiming}));
-  assert.deepEqual(get({}),{appear:1,appearEnd:2.2,walk:2.6,walkEnd:7.4,announce:8,c3:10.5,c2:11.5,c1:12.5,shot:13.5,beat:1});
+  assert.deepEqual(get({}),{appear:1,appearEnd:5.4,announce:8,c3:10.5,c2:11.5,c1:12.5,shot:13.5,beat:1});
   const edit=get({lead:11,beat:1.6});
   assert.ok(Math.abs(edit.c2-edit.c3-1.6)<1e-9 && Math.abs(edit.c1-edit.c2-1.6)<1e-9);
   assert.equal(edit.shot-edit.c1,1);
@@ -214,7 +215,7 @@ test('timing adjustments preserve default cues, count spacing and reveal-to-shut
 
 test('director player follows the photo studio cues, seeks, pauses and loops independently',()=>{
   const schedule=previewSchedule(normalizeSettings({}));
-  assert.deepEqual(schedule.ranges.map(p=>p.key),['seat','music','appear','walk','announce','c3','c2','c1','shot','result','leave']);
+  assert.deepEqual(schedule.ranges.map(p=>p.key),['seat','music','appear','settled','announce','c3','c2','c1','shot','result','leave']);
   const reveal=schedule.ranges.find(p=>p.key==='c1').start;
   const clock=new PreviewClock(schedule);
   clock.seek(reveal); assert.equal(previewFrame(schedule,clock.position).count,1);
@@ -249,6 +250,30 @@ test('rehearsal sound cues follow photo studio music, countdown, reveal and shut
   assert.deepEqual(previewAudioCues(schedule,null,at('c2')+.5),[{key:'music',offset:at('c2')+.5-at('music')}]);
   assert.deepEqual(previewAudioCues(schedule,null,at('c1')),[{key:'c1'}]);
   assert.deepEqual(previewAudioCues(schedule,null,at('result')),[]);
+});
+
+test('the two entrance positions stay still as opacity rises to full on both sides',()=>{
+  const cfg=normalizeSettings({}); const timing=studioTiming(cfg), pose={cx:640,sw:155,top:230};
+  const frames=[0,1,1.4,2.7,3.8,5.4,6].map(time=>actorFrames(timing,1280,720,pose,time,null,cfg.actorLayout,false));
+  assert.ok(frames[0][0].x<pose.cx && frames[0][1].x>pose.cx);
+  for(const [index,actor] of frames[0].entries()){
+    assert.ok(frames.every(frame=>frame[index].x===actor.x&&frame[index].top===actor.top));
+    const alpha=frames.map(frame=>frame[index].alpha);
+    assert.deepEqual(alpha.slice(0,2),[0,0]);
+    assert.ok(alpha[2]>0&&alpha[2]<alpha[3]&&alpha[3]<alpha[4]&&alpha[4]<1);
+    assert.deepEqual(alpha.slice(-2),[1,1]);
+  }
+  const reveal=actorFrames(timing,1280,720,pose,timing.c1+.6,.6,cfg.actorLayout,false);
+  assert.ok(reveal[0].x>frames.at(-1)[0].x && reveal[1].x<frames.at(-1)[1].x);
+});
+
+test('the printed photo retains its aspect ratio and fits above the instructions on wide and vertical displays',()=>{
+  for(const [width,height,photoWidth,photoHeight] of [[1920,1080,1920,1080],[3840,1080,3840,1080],[720,1280,720,1280],[1024,768,1920,1080]]){
+    const frame=printGeometry(width,height,photoWidth,photoHeight);
+    assert.ok(Math.abs(frame.imageWidth/frame.imageHeight-photoWidth/photoHeight)<1e-8);
+    assert.ok(frame.x>=0 && frame.y>=0 && frame.x+frame.paperWidth<=width && frame.y+frame.paperHeight<height*.9);
+    assert.ok(frame.footer>frame.border*3);
+  }
 });
 
 test('portable director profiles keep display and placement settings without camera IDs or private calibration',()=>{
