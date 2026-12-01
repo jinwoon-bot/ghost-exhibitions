@@ -1,10 +1,14 @@
+import {displayDefaults,formats,outputViews} from './output.mjs';
+
 export const settingsKey = 'yahanPhotoStudioCfg';
 export const turnKey = 'yahanPhotoStudioTurn';
 export const defaults = {
-  version: 2, mirror: true, dmin: 3, dmax: 5, lead: 8, beat: 1, show: 20,
+  version: 3, mirror: true, dmin: 3, dmax: 5, lead: 8, beat: 1, show: 20,
   seatHold: .8, exitHold: 2.5, readyDelay: 0, sensitivity: .55, brightness: 100,
   angle: 'front', upperWeight: 1, hipWeight: 1, kneeWeight: 1,
   sepia: true, debug: false, bgComp: true, keepChair: true, cam: '', calibration: null,
+  cameraQuality:'auto', outputMode:'single', stageFormat:'standard', stageQuality:'hd',
+  displays:Object.fromEntries(outputViews.map(view=>[view,displayDefaults])),
   personZone: {x: 0, y: 0, w: 1, h: 1}, zone: {x: .30, y: .12, w: .40, h: .80},
   chair: {x: .35, y: .45, w: .30, h: .55},
 };
@@ -37,6 +41,12 @@ function normalizeCalibration(value) {
   return {key: value.key, empty, seated: seated.shoulders && (seated.head || seated.hips) ? seated : null};
 }
 
+function normalizeDisplay(value) {
+  const number=(key,min,max)=>Number.isFinite(value?.[key])?clamp(value[key],min,max):displayDefaults[key];
+  return {fit:value?.fit==='cover'?'cover':'contain',mirror:value?.mirror===true,
+    brightness:number('brightness',40,160),zoom:number('zoom',70,130),x:number('x',-20,20),y:number('y',-20,20)};
+}
+
 export function normalizeSettings(input) {
   const result = {...defaults};
   for (const [key, [low, high]] of Object.entries(limits)) {
@@ -49,6 +59,11 @@ export function normalizeSettings(input) {
   for (const key of ['zone', 'personZone', 'chair']) result[key] = normalizeRect(input?.[key], defaults[key]);
   if (['front', 'high', 'low', 'custom'].includes(input?.angle)) result.angle = input.angle;
   if (typeof input?.cam === 'string') result.cam = input.cam;
+  if (['auto','balanced','low'].includes(input?.cameraQuality)) result.cameraQuality=input.cameraQuality;
+  if (input?.outputMode==='pair') result.outputMode='pair';
+  if (typeof input?.stageFormat==='string' && Object.hasOwn(formats,input.stageFormat)) result.stageFormat=input.stageFormat;
+  if (['low','hd','full'].includes(input?.stageQuality)) result.stageQuality=input.stageQuality;
+  result.displays=Object.fromEntries(outputViews.map(view=>[view,normalizeDisplay(input?.displays?.[view])]));
   result.calibration = normalizeCalibration(input?.calibration);
   return result;
 }

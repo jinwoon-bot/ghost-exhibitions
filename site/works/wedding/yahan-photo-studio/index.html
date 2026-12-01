@@ -2,6 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>야한(夜限) 사진관</title>
 <!--
   야한(夜限) 사진관 (Ghost Wedding Photo)
@@ -56,6 +57,35 @@
   #rectFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;}
   #photoDownload{position:fixed;top:16px;left:16px;z-index:4;color:#f3e6c8;background:#281912;
     border:1px solid #765631;border-radius:6px;padding:8px 12px;cursor:pointer;font:14px system-ui,sans-serif;}
+  html.studio-layout{height:auto;min-height:100%;overflow:auto;}
+  .studio-operating{min-height:100vh;height:auto;overflow:visible;color:#ede3d3;background:#120e0c;font:14px/1.5 system-ui,sans-serif;}
+  .studio-operating #start{position:absolute;z-index:1;}
+  .studio-operating #start h1{font-size:clamp(17px,4vw,34px);letter-spacing:.04em;}
+  .studio-operating #panel{display:block;position:static;width:auto;max-width:none;max-height:none;box-sizing:border-box;}
+  .studio-operating #panel canvas{pointer-events:auto;}
+  .studio-operating #panel h3{font-size:17px;}
+  #desk{max-width:1560px;margin:0 auto;padding:20px clamp(16px,2.8vw,42px);}
+  #desk header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 20px;margin-bottom:16px;}
+  #desk h1{font:600 clamp(22px,3vw,35px)/1.2 "Noto Serif KR","Batang",serif;color:#e8bf81;margin:0;}
+  #desk h2{font-size:16px;margin:0 0 8px;color:#e8bf81;}
+  #desk a{color:#e8bf81;text-underline-offset:3px;}
+  #deskGrid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(330px,1fr);gap:16px;align-items:start;}
+  #stagePreview,#outputDesk{padding:14px;border:1px solid #5a4630;border-radius:10px;background:#1b1410;}
+  #stagePreview{margin-bottom:14px;}
+  #stageWell{position:relative;aspect-ratio:var(--stage-aspect,16/9);background:#000;overflow:hidden;}
+  #stageWell canvas{width:100%!important;height:100%!important;cursor:default;}
+  #outputDesk :is(select,input,button){font:inherit;color:#eee;background:#30221a;border:1px solid #684e38;border-radius:5px;padding:5px 7px;}
+  #outputDesk input[type=number]{width:66px;}
+  #outputDesk button{cursor:pointer;}
+  #outputDesk button:disabled{opacity:.55;cursor:default;}
+  #armOutput[aria-pressed=true],#blackout[aria-pressed=true]{background:#743528;border-color:#b06a4f;}
+  #outputDesk details{margin-top:12px;border-top:1px solid #5a4630;padding-top:8px;}
+  #outputDesk summary{cursor:pointer;color:#e8bf81;}
+  .row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:8px 0;}
+  .row label{display:inline-flex;align-items:center;gap:6px;}
+  #outputConnections,#outputNotice,#programStatus{display:block;color:#e8d6b9;}
+  #outputDesk p{margin:7px 0;color:#d4c0a8;}
+  @media(max-width:950px){#deskGrid{grid-template-columns:minmax(0,1fr);}}
 </style>
 </head>
 <body>
@@ -63,11 +93,61 @@
 <video id="v" playsinline muted style="display:none"></video>
 <button id="photoDownload" type="button" hidden>사진 JPG 다운로드</button>
 
-<div id="start">
+<div id="start" role="button" tabindex="0" aria-label="카메라와 소리 시작">
   <h1>야한(夜限) 사진관</h1>
   <p>화면을 클릭하면 카메라와 소리가 시작됩니다</p>
   <div id="msg"></div>
 </div>
+
+<main id="desk" hidden>
+  <header><h1>야한(夜限) 사진관 · 운영</h1><a href="?mode=single">한 화면 리허설 열기</a></header>
+  <div id="deskGrid">
+    <div>
+      <section id="stagePreview" aria-label="작품 화면 미리보기">
+        <h2>송출 미리보기</h2><div id="stageWell"></div>
+        <output id="programStatus"></output>
+      </section>
+      <section id="outputDesk" aria-label="빔 송출 설정">
+        <h2>빔 송출</h2>
+        <div class="row">
+          <label>구성 <select id="outputMode"><option value="single">빔 1대</option><option value="pair">빔 2대</option></select></label>
+          <button type="button" data-output="combined">통합 출력 열기</button>
+          <button type="button" data-output="left" hidden>왼쪽 출력 열기</button>
+          <button type="button" data-output="right" hidden>오른쪽 출력 열기</button>
+        </div>
+        <output id="outputConnections"></output>
+        <output id="outputNotice" aria-live="polite"></output>
+        <p>송출 창을 빔 화면으로 옮긴 뒤 <kbd>F</kbd>를 누르세요. 소리는 운영 PC에서 재생됩니다.</p>
+        <div class="row">
+          <button id="armOutput" type="button" aria-pressed="false">자동 촬영 시작</button>
+          <button id="blackout" type="button" aria-pressed="false">암전 (B)</button>
+          <label><input id="guideOutput" type="checkbox"> 화면 맞춤 시험</label>
+          <label><input id="rehearsalOutput" type="checkbox"> 빔 없이 리허설</label>
+        </div>
+        <details>
+          <summary>비율·위치·밝기 조정</summary>
+          <div class="row">
+            <label>작품 비율 <select id="stageFormat"><option value="standard">16:9</option><option value="classic">4:3</option><option value="portrait">9:16</option><option value="wide">32:9 (빔 2대)</option></select></label>
+            <label>작품 해상도 <select id="stageQuality"><option value="low">540p</option><option value="hd">720p</option><option value="full">1080p</option></select></label>
+          </div>
+          <div class="row">
+            <label>조정할 출력 <select id="displayView"><option value="combined">통합</option><option value="left">왼쪽</option><option value="right">오른쪽</option></select></label>
+            <label>채우기 <select id="displayFit"><option value="contain">전체 표시</option><option value="cover">화면 채움</option></select></label>
+            <label><input id="displayMirror" type="checkbox"> 좌우 반전</label>
+          </div>
+          <div class="row">
+            <label>밝기 % <input id="displayBrightness" type="number" min="40" max="160" step="5"></label>
+            <label>크기 % <input id="displayZoom" type="number" min="70" max="130" step="1"></label>
+            <label>좌우 % <input id="displayX" type="number" min="-20" max="20" step="1"></label>
+            <label>상하 % <input id="displayY" type="number" min="-20" max="20" step="1"></label>
+          </div>
+          <button id="resetDisplay" type="button">선택한 출력 조정 초기화</button>
+        </details>
+      </section>
+    </div>
+    <div id="operatorControls"></div>
+  </div>
+</main>
 
 <div id="panel" role="region" aria-label="전시 관리자 설정">
   <h3>전시 관리자 설정</h3>
@@ -76,6 +156,7 @@
   <details id="cameraSettings" open>
     <summary>카메라와 감지 영역</summary>
     <label>카메라 <select id="cam"></select></label>
+    <label>카메라 성능 설정 <select id="cameraQuality"><option value="auto">자동</option><option value="balanced">균형</option><option value="low">저사양·USB 웹캠</option></select></label>
     <button id="reconnect" class="sub">카메라 다시 연결</button>
     <button id="restartAI" class="sub">AI 다시 시작</button>
     <label>좌우 반전(거울) <input type="checkbox" id="mirror"></label>
@@ -87,7 +168,8 @@
       <label>무릎 가중치 <input type="number" id="kneeWeight" step=".1" min=".3" max="2"></label>
     </div>
     <label>사람·착석 민감도 <input type="range" id="sensitivity" min=".15" max=".85" step=".01"></label>
-    <canvas id="cameraPreview" aria-label="감지 영역을 그리는 카메라 미리보기"></canvas>
+    <label>카메라 전체 화면 보기 <input id="rawPreview" type="checkbox"></label>
+    <canvas id="cameraPreview" aria-label="관객 웹캠 미리보기 및 감지 영역 편집"></canvas>
     <label>조절할 영역 <select id="rectTarget"><option value="zone">의자 착석 감지</option><option value="personZone">사람 감지</option><option value="chair">합성된 화면에 보일 실제 의자</option></select></label>
     <button id="drawRect" class="sub">미리보기에서 새 영역 그리기</button>
     <div id="rectFields">
@@ -133,6 +215,7 @@ import { FilesetResolver, PoseLandmarker } from "./mediapipe/vision_bundle.mjs";
 import {clamp, defaults as DEF, loadSettings, loadTurn, normalizeRect, normalizeSettings, storeSettings, turnKey} from "./settings.mjs";
 import {CalibrationCapture, measurePeople, SAMPLE_W, SAMPLE_H, SeatingMonitor} from "./seating.mjs";
 import {ExhibitionCamera} from "./camera.mjs";
+import {allowAutomatic,displayDefaults,OutputRegistry,stageSize} from "./output.mjs";
 
 /* ---------------- 설정 ---------------- */
 let CFG = loadSettings(localStorage);
@@ -152,9 +235,25 @@ computeT();
 /* ---------------- 기본 요소 ---------------- */
 const $ = s => document.querySelector(s);
 const cv = $("#c"), ctx = cv.getContext("2d"), video = $("#v");
+const splitMode=new URLSearchParams(location.search).get("mode")!=="single";
+if(splitMode){
+  document.documentElement.classList.add("studio-layout");
+  document.body.classList.add("studio-operating");
+  $("#desk").hidden=false;
+  $("#stageWell").append(cv,$("#start"));
+  $("#operatorControls").append($("#panel"));
+  $("#panel").style.display="block";
+}
 let W, H, DPR;
 function resize(){
-  DPR = Math.min(window.devicePixelRatio||1, 2); W = innerWidth; H = innerHeight;
+  if(splitMode){
+    const size=stageSize(CFG.stageFormat,CFG.stageQuality);
+    if(W===size.width && H===size.height) return;
+    W=size.width; H=size.height; DPR=1;
+    $("#stageWell").style.setProperty("--stage-aspect",`${W} / ${H}`);
+  }else{
+    DPR = Math.min(window.devicePixelRatio||1,2); W=innerWidth; H=innerHeight;
+  }
   cv.width = W*DPR; cv.height = H*DPR; cv.style.width = W+"px"; cv.style.height = H+"px";
   ctx.setTransform(DPR,0,0,DPR,0,0);
 }
@@ -544,7 +643,7 @@ function update(now){
   const t=(now-stateT)/1000;
   if(state===S.IDLE){
     if(detection?.confirmed && detection.usable && detection.stableMs>=delay*1000 && now>=readyAt &&
-      !$("#seatTest").checked && !captureCalibration && !drawing) startSeq(now);
+      !$("#seatTest").checked && !captureCalibration && !drawing && (!splitMode || automaticOutput(now))) startSeq(now);
   } else if(state===S.SEQ){
     while(cueIdx<CUES.length && t>=(CUES[cueIdx].k?T[CUES[cueIdx].k]:0)){
       // 촬영은 귀신 얼굴이 완전히 드러난 뒤에 (영상이 늦으면 최대 1.2초 대기)
@@ -705,7 +804,7 @@ function takePhoto(){
 }
 function syncPhoto(){
   const button=$("#photoDownload"), operator=$("#operatorDownload");
-  button.hidden=state!==S.SHOW || !photoReady;
+  button.hidden=splitMode || state!==S.SHOW || !photoReady;
   button.disabled=operator.disabled=!photoReady || downloadState!=="new";
   button.textContent=downloadState==="done"?"사진 다운로드 완료":downloadState==="pending"?"사진 저장 준비 중…":"사진 JPG 다운로드";
   operator.textContent=downloadState==="done"?"현재 사진 다운로드 완료":"현재 사진 JPG 다운로드";
@@ -762,7 +861,10 @@ function drawDebug(){
 
 /* ---------------- 메인 루프 ---------------- */
 let last=performance.now(), fps=60;
-function loop(now){
+let lastDraw=-Infinity;
+function stageFrame(now){
+  if(!started || now-lastDraw<10) return cv;
+  lastDraw=now;
   const dt=Math.min(0.1,(now-last)/1000); last=now; fps=lerp(fps,1/Math.max(dt,0.001),0.05);
   camera.tick(now); detect(now); update(now);
   const t=(now-stateT)/1000;
@@ -791,8 +893,13 @@ function loop(now){
     }
   }
   if(flash>0){ ctx.fillStyle=`rgba(255,255,255,${flash})`; ctx.fillRect(0,0,W,H); flash=Math.max(0,flash-dt*2.2); }
-  if(CFG.debug && !panel.hidden && panel.style.display==="block") drawDebug();
+  if(!splitMode && CFG.debug && panel.style.display==="block") drawDebug();
   updatePanel(now);
+  updateOutputStatus(now);
+  return cv;
+}
+function loop(now){
+  stageFrame(now);
   requestAnimationFrame(loop);
 }
 
@@ -800,7 +907,7 @@ function loop(now){
 const panel=$("#panel");
 const cameraPreview=$("#cameraPreview"), previewCtx=cameraPreview.getContext("2d");
 const checks=["mirror","sepia","debug","bgComp","keepChair"];
-const values=["dmin","dmax","lead","beat","show","seatHold","exitHold","readyDelay","sensitivity","brightness","angle","upperWeight","hipWeight","kneeWeight"];
+const values=["dmin","dmax","lead","beat","show","seatHold","exitHold","readyDelay","sensitivity","brightness","angle","upperWeight","hipWeight","kneeWeight","cameraQuality"];
 const rectFields={x:$("#rectX"),y:$("#rectY"),w:$("#rectW"),h:$("#rectH")};
 const editTarget=()=>$("#rectTarget").value;
 const notify=message=>$("#notice").textContent=message;
@@ -814,6 +921,7 @@ function syncPanel(){
   for(const id of values) $("#"+id).value=CFG[id];
   $("#customWeights").hidden=CFG.angle!=="custom";
   syncRect(); syncPhoto();
+  if(splitMode) syncOutputSettings();
 }
 function changeSetting(id,value){
   CFG=normalizeSettings({...CFG,[id]:value});
@@ -850,6 +958,7 @@ function teach(kind){
 }
 function setDrawing(active){ drawing=active; drag=null; cameraPreview.classList.toggle("editing",active); }
 function togglePanel(){
+  if(splitMode){ panel.scrollIntoView({block:"nearest"}); return; }
   const open=panel.style.display!=="block";
   panel.style.display=open?"block":"none";
   document.body.classList.toggle("panel-open",open);
@@ -881,27 +990,42 @@ function updatePanel(now){
   if($("#cameraSettings").open) drawPreview(live);
 }
 function drawPreview(live){
-  const w=320,h=Math.max(1,Math.round(w*H/W));
+  const raw=$("#rawPreview").checked && video.videoWidth>0;
+  const viewW=raw?video.videoWidth:W, viewH=raw?video.videoHeight:H;
+  const w=480,h=Math.max(1,Math.round(w*viewH/viewW));
   if(cameraPreview.width!==w || cameraPreview.height!==h){ cameraPreview.width=w; cameraPreview.height=h; }
   previewCtx.fillStyle="#000"; previewCtx.fillRect(0,0,w,h);
   if(live){
-    const r=vrect(); previewCtx.save(); previewCtx.scale(w/W,h/H);
-    if(CFG.mirror){ previewCtx.translate(W,0); previewCtx.scale(-1,1); }
+    const r=raw?{dx:0,dy:0,dw:viewW,dh:viewH}:vrect();
+    previewCtx.save(); previewCtx.scale(w/viewW,h/viewH);
+    if(CFG.mirror){ previewCtx.translate(viewW,0); previewCtx.scale(-1,1); }
     previewCtx.filter=`brightness(${CFG.brightness}%)`;
     previewCtx.drawImage(video,r.dx,r.dy,r.dw,r.dh); previewCtx.restore();
   }
+  if(raw) return;
   for(const [key,color] of Object.entries({personZone:"#ccc",zone:"#ffcc49",chair:"#5ce3ff"})){
     const z=CFG[key]; previewCtx.strokeStyle=color; previewCtx.lineWidth=key===editTarget()?2.5:1;
     previewCtx.strokeRect(z.x*w,z.y*h,z.w*w,z.h*h);
   }
   if(drag){ previewCtx.strokeStyle="#f60"; previewCtx.strokeRect(drag.x*w,drag.y*h,(drag.x1-drag.x)*w,(drag.y1-drag.y)*h); }
+  if(CFG.debug && found){
+    previewCtx.fillStyle="#6dff83";
+    for(const p of found.pts){ if(!(p.x>0 && p.y>0)) continue; previewCtx.beginPath(); previewCtx.arc(p.x/W*w,p.y/H*h,2,0,Math.PI*2); previewCtx.fill(); }
+  }
 }
 
 for(const id of checks) $("#"+id).addEventListener("change",event=>changeSetting(id,event.target.checked));
-for(const id of values) $("#"+id).addEventListener("change",event=>changeSetting(id,id==="angle"?event.target.value:event.target.valueAsNumber));
+for(const id of values) $("#"+id).addEventListener("change",event=>{
+  changeSetting(id,event.target instanceof HTMLSelectElement?event.target.value:event.target.valueAsNumber);
+  if(id==="cameraQuality" && started) void reconnect();
+});
 for(const [key,node] of Object.entries(rectFields)) node.addEventListener("change",()=>assignRect({...CFG[editTarget()],[key]:node.valueAsNumber/100}));
 $("#rectTarget").onchange=()=>{ setDrawing(false); syncRect(); };
-$("#drawRect").onclick=()=>{ setDrawing(!drawing); if(drawing) notify("카메라 미리보기에서 영역의 두 모서리 사이를 드래그하세요. 위치와 크기는 % 입력란에서도 바꿀 수 있습니다."); };
+$("#drawRect").onclick=()=>{
+  setDrawing(!drawing);
+  if(drawing){ $("#rawPreview").checked=false; drawPreview(camera.flowing(performance.now())); notify("카메라 미리보기에서 영역의 두 모서리 사이를 드래그하세요. 위치와 크기는 % 입력란에서도 바꿀 수 있습니다."); }
+};
+$("#rawPreview").onchange=()=>{ setDrawing(false); drawPreview(camera.flowing(performance.now())); };
 function previewPoint(e){
   const r=cameraPreview.getBoundingClientRect();
   return {x:clamp((e.clientX-r.left)/r.width,0,1),y:clamp((e.clientY-r.top)/r.height,0,1)};
@@ -923,7 +1047,7 @@ $("#teachSeated").onclick=()=>teach("seated");
 $("#restore").onclick=()=>{
   if(!confirm("카메라·보정과 사진관 설정을 기본값으로 복원할까요?")) return;
   CFG=normalizeSettings(DEF); monitor.resetCamera(); interruptConfirmation();
-  delay=rnd(CFG.dmin,CFG.dmax); saveCfg(); syncPanel();
+  delay=rnd(CFG.dmin,CFG.dmax); resize(); saveCfg(); syncPanel();
   if(started) void reconnect();
 };
 $("#seatTest").onchange=()=>monitor.resetWindows();
@@ -940,9 +1064,11 @@ $("#viewResult").onclick=()=>{
 $("#clearPhoto").onclick=()=>{ clearResult(); if(state===S.SHOW) setState(S.COOL,performance.now()); };
 addEventListener("keydown",e=>{
   const k=e.key.toLowerCase();
-  if(e.repeat || e.ctrlKey || e.altKey || e.metaKey || (k!=="escape" && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName))) return;
+  if(e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+  if(k==="b" && splitMode){ e.preventDefault(); toggleBlackout(); return; }
+  if(k!=="escape" && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   if(k==="s") togglePanel();
-  else if(k==="f"){ if(!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{}); else document.exitFullscreen(); }
+  else if(k==="f" && !splitMode){ if(!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{}); else document.exitFullscreen(); }
   else if(panel.style.display==="block"){
     if(k==="d") changeSetting("debug",!CFG.debug);
     else if(k==="t") startSeq(performance.now());
@@ -950,12 +1076,97 @@ addEventListener("keydown",e=>{
     else if(k==="escape") togglePanel();
   }
 });
+
+/* ---------------- 빔 송출 ---------------- */
+const outputRegistry=new OutputRegistry();
+const projectorUrl=new URL("./projector.html",location.href);
+const outputTitles={combined:"통합",left:"왼쪽",right:"오른쪽"};
+const outputConfigFields=["outputMode","stageFormat","stageQuality"];
+const displayFields={fit:$("#displayFit"),mirror:$("#displayMirror"),brightness:$("#displayBrightness"),zoom:$("#displayZoom"),x:$("#displayX"),y:$("#displayY")};
+let armed=false, blackout=false, lastOutputStatus=-Infinity;
+const outputNotice=text=>$("#outputNotice").textContent=text;
+function usedOutputs(){ return CFG.outputMode==="pair"?["left","right"]:["combined"]; }
+function automaticOutput(now){
+  return allowAutomatic({armed,blackout,guide:$("#guideOutput").checked,rehearsal:$("#rehearsalOutput").checked,
+    outputReady:outputRegistry.ready(CFG.outputMode,now)});
+}
+function syncOutputSettings(){
+  for(const id of outputConfigFields) $("#"+id).value=CFG[id];
+  for(const button of document.querySelectorAll("[data-output]")) button.hidden=!usedOutputs().includes(button.dataset.output);
+  const display=CFG.displays[$("#displayView").value];
+  for(const [key,node] of Object.entries(displayFields)){
+    if(node.type==="checkbox") node.checked=display[key]; else node.value=display[key];
+  }
+  updateOutputStatus(performance.now(),true);
+}
+function configureDisplay(change){
+  const view=$("#displayView").value;
+  CFG=normalizeSettings({...CFG,displays:{...CFG.displays,[view]:change}});
+  saveCfg(); syncOutputSettings();
+}
+function updateOutputStatus(now,force=false){
+  if(!splitMode || !force && now-lastOutputStatus<220) return;
+  lastOutputStatus=now;
+  const live=outputRegistry.online(now);
+  const needed=usedOutputs(), missing=needed.filter(view=>!live.includes(view));
+  $("#outputConnections").textContent=needed.map(view=>`${outputTitles[view]} ${live.includes(view)?"연결됨":"연결 대기"}`).join(" · ");
+  const phase=["관객 대기","연출 진행","촬영 결과","관객 퇴장 대기"][state];
+  const handling=blackout?"암전":$("#guideOutput").checked?"화면 맞춤 시험":!started?"카메라와 소리 시작 대기":!armed?"자동 촬영 정지":
+    !$("#rehearsalOutput").checked && missing.length?`${missing.map(view=>outputTitles[view]).join("·")} 출력이 연결되면 촬영 준비`:
+      !camera.flowing(now) || aiState!=="ready"?"카메라·AI 준비 대기":"자동 촬영 준비됨";
+  $("#programStatus").textContent=`${phase} · ${handling}`;
+  $("#armOutput").disabled=!started;
+  $("#armOutput").ariaPressed=String(armed);
+  $("#armOutput").textContent=armed?"자동 촬영 일시정지":"자동 촬영 시작";
+  $("#blackout").ariaPressed=String(blackout);
+  $("#blackout").textContent=blackout?"암전 해제 (B)":"암전 (B)";
+  $("#stageFormat").disabled=$("#stageQuality").disabled=state===S.SEQ || state===S.SHOW;
+}
+function toggleBlackout(){ blackout=!blackout; updateOutputStatus(performance.now(),true); }
+function showOutput(view){
+  const url=new URL(projectorUrl); url.searchParams.set("view",view);
+  const popup=window.open(url,`yahan-projector-${view}`,"popup,width=1024,height=700");
+  if(!popup){ outputNotice("팝업이 차단되었습니다. 주소창에서 이 사이트의 팝업을 허용한 뒤 다시 여세요."); return; }
+  outputNotice(`${outputTitles[view]} 출력 창을 열었습니다. 빔 화면으로 옮긴 뒤 F를 누르세요.`);
+}
+if(splitMode){
+  window.yahanProjection={frame(view,popup){
+    if(popup.opener!==window || popup.location.origin!==location.origin || popup.location.pathname!==projectorUrl.pathname ||
+       new URLSearchParams(popup.location.search).get("view")!==view) return null;
+    const at=performance.now();
+    if(!outputRegistry.receive(view,popup,at)) return null;
+    if(!usedOutputs().includes(view)) return {kind:"black"};
+    // A visible projector can keep the source rendering when the operator tab is in the background.
+    const canvas=started?stageFrame(at):cv;
+    if(blackout) return {kind:"black"};
+    if($("#guideOutput").checked) return {kind:"guide",canvas,options:CFG.displays[view]};
+    return started?{kind:"program",canvas,options:CFG.displays[view]}:{kind:"black"};
+  }};
+  for(const button of document.querySelectorAll("[data-output]")) button.onclick=()=>showOutput(button.dataset.output);
+  for(const id of outputConfigFields) $("#"+id).onchange=event=>{
+    if(id!=="outputMode" && (state===S.SEQ || state===S.SHOW)){ syncOutputSettings(); return; }
+    CFG=normalizeSettings({...CFG,[id]:event.target.value});
+    if(id!=="outputMode"){ resize(); P.init=false; interruptConfirmation(); }
+    if(id==="outputMode"){ armed=false; outputNotice(CFG.outputMode==="pair"?"빔 두 대가 가로로 붙어 있다면 작품 비율 32:9를 사용할 수 있습니다.":""); }
+    saveCfg(); syncOutputSettings();
+  };
+  $("#displayView").onchange=syncOutputSettings;
+  for(const [key,node] of Object.entries(displayFields)) node.onchange=()=>{
+    const value=node.type==="checkbox"?node.checked:node.tagName==="SELECT"?node.value:node.valueAsNumber;
+    configureDisplay({...CFG.displays[$("#displayView").value],[key]:value});
+  };
+  $("#resetDisplay").onclick=()=>configureDisplay(displayDefaults);
+  $("#armOutput").onclick=()=>{ armed=!armed; monitor.resetWindows(); updateOutputStatus(performance.now(),true); };
+  $("#blackout").onclick=toggleBlackout;
+  for(const id of ["guideOutput","rehearsalOutput"]) $("#"+id).onchange=()=>updateOutputStatus(performance.now(),true);
+  setInterval(()=>updateOutputStatus(performance.now(),true),500);
+}
 syncPanel();
 
 /* ---------------- 시작 ---------------- */
 async function reconnect(){
   interruptConfirmation();
-  await camera.start(CFG.cam);
+  await camera.start(CFG.cam,false,CFG.cameraQuality);
   await listCams().catch(()=>{});
 }
 async function boot(){
@@ -967,16 +1178,17 @@ async function boot(){
     try{ speechSynthesis.speak(new SpeechSynthesisUtterance(" ")); }catch(e){}
     await Promise.all([reconnect(),initPose(),waitForWeddingMusic()]);
     $("#start").style.display="none";
-    document.documentElement.requestFullscreen?.().catch(()=>{});
+    if(!splitMode) document.documentElement.requestFullscreen?.().catch(()=>{});
     if(camera.state!=="live" || aiState!=="ready"){
       notify(cameraError || "AI 모델이 준비되지 않았습니다. 연결 및 AI 상태를 확인하세요.");
       if(panel.style.display!=="block") togglePanel();
     }
-    started=true; stateT=performance.now(); requestAnimationFrame(loop);
+    started=true; stateT=performance.now(); updateOutputStatus(stateT,true); requestAnimationFrame(loop);
   }catch(err){ msg.style.color="#f08a7a"; msg.textContent="시작 실패 · "+(err.message||err); }
   finally{ starting=false; }
 }
 $("#start").addEventListener("click",boot);
+$("#start").addEventListener("keydown",event=>{ if(event.key==="Enter" || event.key===" "){ event.preventDefault(); void boot(); } });
 navigator.mediaDevices?.addEventListener("devicechange",()=>{
   void listCams().catch(()=>{});
   if(started && camera.state==="error") void reconnect();

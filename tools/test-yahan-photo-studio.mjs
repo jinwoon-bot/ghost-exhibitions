@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import vm from 'node:vm';
 import {ExhibitionCamera} from '../site/works/wedding/yahan-photo-studio/camera.mjs';
+import {allowAutomatic,composition,displayDefaults,OutputRegistry,stageSize} from '../site/works/wedding/yahan-photo-studio/output.mjs';
 import {CalibrationCapture, measurePeople, SAMPLE_W, SAMPLE_H, SeatingMonitor} from '../site/works/wedding/yahan-photo-studio/seating.mjs';
 import {loadSettings, loadTurn, normalizeSettings, settingsKey} from '../site/works/wedding/yahan-photo-studio/settings.mjs';
 
@@ -237,4 +238,50 @@ test('camera discards late streams and recovers from a missing or stalled frame'
     assert.equal(camera.state,'live');
     camera.stop(); assert.equal(recovered.track.stopped,true);
   } finally { Object.defineProperty(globalThis,'navigator',old); }
+});
+
+test('32:9 creates two continuous 16:9 outputs, with no lost column in odd formats',()=>{
+  assert.deepEqual(stageSize('wide','hd'),{width:2560,height:720});
+  const left=composition('left',2560,720,1920,1080,displayDefaults);
+  const right=composition('right',2560,720,1920,1080,displayDefaults);
+  assert.deepEqual(left,{sx:0,sy:0,sw:1280,sh:720,dx:0,dy:0,dw:1920,dh:1080});
+  assert.deepEqual(right,{...left,sx:1280});
+  const oddLeft=composition('left',405,720,800,600,displayDefaults);
+  const oddRight=composition('right',405,720,800,600,displayDefaults);
+  assert.equal(oddLeft.sx+oddLeft.sw,oddRight.sx);
+  assert.equal(oddRight.sx+oddRight.sw,405);
+});
+
+test('4:3 and vertical output can fit, crop and position independently',()=>{
+  const g=composition('combined',1280,720,800,600,displayDefaults);
+  assert.equal(g.dy,75);
+  assert.equal(g.dw,800);
+  const fill=composition('combined',1280,720,540,960,{...displayDefaults,fit:'cover',x:7,zoom:110});
+  assert.ok(fill.dw>540 && fill.dh>960);
+  assert.ok(Math.abs(fill.dx+fill.dw/2-307.8)<.01);
+  const cfg=normalizeSettings({outputMode:'pair',stageFormat:'wide',cameraQuality:'low',displays:{left:{x:5,brightness:120},right:{mirror:true,zoom:999}}});
+  assert.equal(cfg.displays.left.x,5);
+  assert.equal(cfg.displays.right.x,0);
+  assert.equal(cfg.displays.right.zoom,130);
+  assert.equal(cfg.cameraQuality,'low');
+});
+
+test('live capture requires the selected projection set; blackout, guide and missing views pause only new triggers',()=>{
+  const registry=new OutputRegistry(1500);
+  const left={closed:false},right={closed:false},combined={closed:false};
+  assert.equal(registry.receive('invalid',{},100),false);
+  registry.receive('left',left,100);
+  assert.equal(registry.ready('pair',300),false);
+  registry.receive('right',right,1200);
+  assert.equal(registry.ready('pair',1300),true);
+  assert.equal(registry.ready('pair',1700),false);
+  registry.receive('combined',combined,1700);
+  const run={armed:true,outputReady:registry.ready('single',1700)};
+  assert.equal(allowAutomatic(run),true);
+  assert.equal(allowAutomatic({...run,blackout:true}),false);
+  assert.equal(allowAutomatic({...run,guide:true}),false);
+  combined.closed=true;
+  assert.equal(registry.ready('single',1800),false);
+  assert.equal(allowAutomatic({armed:true,rehearsal:true,outputReady:false}),true);
+  assert.equal(allowAutomatic({armed:false,rehearsal:true,outputReady:true}),false);
 });
