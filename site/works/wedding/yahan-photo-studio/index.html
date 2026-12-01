@@ -103,8 +103,9 @@
         </div>
         <div class="row">
           <button id="playerPrev">이전 단계</button><button id="playerNext">다음 단계</button><button id="playerFullscreen">미리보기 전체 화면</button>
-          <label><input id="playerLoop" type="checkbox"> 반복</label><label><input id="playerSound" type="checkbox"> 혼례 음악</label>
+          <label><input id="playerLoop" type="checkbox"> 반복</label><label><input id="playerSound" type="checkbox" checked> 시연 소리</label>
         </div>
+        <div class="row"><button id="soundCheck" type="button">혼례 음악 3초 듣기</button><output id="studioAudioStatus" class="muted" aria-live="polite"></output></div>
         <div class="section-head"><label for="playerSeek">재생 위치</label><output id="playerTime"></output></div>
         <input id="playerSeek" type="range" min="0" max="1" step=".02" value="0">
         <div id="playerPhases" class="phase-links" aria-label="사진관 연출 단계"></div>
@@ -343,10 +344,11 @@ function hasRevealFrame(v){
   const time=v.requestVideoFrameCallback ? presentedFrame.get(v) : v.currentTime;
   return !v.seeking&&v.readyState>=2&&time>=PHOTO_FRAME_T;
 }
-let weddingReady;
+let weddingReady,weddingSource;
 ["wedding","scare","shutter","v_start","v3","v2","v1"].forEach(k=>{
   const a = new Audio(); a.preload="auto";
   if(k==="wedding"){
+    weddingSource=a;
     weddingReady=new Promise(resolve=>{
       a.addEventListener("canplay",()=>{ A.snd[k]=a; resolve(); },{once:true});
       a.addEventListener("error",()=>resolve(),{once:true});
@@ -364,12 +366,21 @@ async function waitForWeddingMusic(){
 }
 function playFile(k, vol=1){
   const a = A.snd[k]; if(!a) return false;
-  try { a.currentTime=0; a.volume=vol; a.playbackRate=1; a.play().catch(()=>{}); } catch(e){ return false; }
+  try { a.currentTime=0; a.volume=vol; a.playbackRate=1; a.play().catch(reportAudioError); } catch(e){ reportAudioError(e); return false; }
   return true;
 }
 
 /* ---------------- 오디오 (합성 대체음) ---------------- */
 let actx = null, synth = null;
+function audioStatus(message){ $("#studioAudioStatus").textContent=message; }
+function reportAudioError(error){
+  if(error?.name==="AbortError") return;
+  audioStatus(error?.name==="NotAllowedError"?"브라우저가 재생을 막았습니다. ‘혼례 음악 3초 듣기’를 눌러 주세요.":"소리를 재생하지 못했습니다. 탭 음소거와 오디오 출력 장치를 확인하세요.");
+}
+async function prepareStudioAudio(){
+  actx??=new (window.AudioContext||window.webkitAudioContext)();
+  if(actx.state!=="running") await actx.resume();
+}
 const BASE = 311.1; // 황종(E♭4) 근처
 const MEL = [[7,2],[9,1],[7,1],[5,2],[2,1],[5,1],[7,3],[0,1],[2,2],[5,2],[7,2],[9,1],[12,1],[9,2],[7,2],[5,2],[2,1],[0,1],[2,4]];
 function noiseSrc(ac, dur){
@@ -404,7 +415,7 @@ function synthStart(){
   const ac=actx, now=ac.currentTime;
   const out=ac.createGain(), lp=ac.createBiquadFilter();
   out.gain.setValueAtTime(0,now); out.gain.linearRampToValueAtTime(0.55,now+1.2);
-  lp.type="lowpass"; lp.frequency.value=4500; out.connect(lp); lp.connect(ac.destination);
+  lp.type="lowpass"; lp.frequency.value=4500; out.connect(lp); lp.connect(soundDestination());
   const dr=ac.createOscillator(), dg=ac.createGain(); dr.frequency.value=BASE/2; dg.gain.value=0.1;
   dr.connect(dg); dg.connect(out); dr.start();
   const beat=60/66; let next=now+0.3, idx=0, nextDrum=now+0.3, dc=0;
@@ -422,23 +433,51 @@ function synthStop(){
   s.out.gain.cancelScheduledValues(t); s.out.gain.setValueAtTime(s.out.gain.value,t); s.out.gain.linearRampToValueAtTime(0,t+0.8);
   setTimeout(()=>{ try{ s.dr.stop(); s.out.disconnect(); }catch(e){} },1200);
 }
-let musicEl=null, tapeTimer=null;
-function startMusic(){
-  const a=A.snd.wedding;
-  if(a){ musicEl=a; clearInterval(tapeTimer); a.loop=true; a.preservesPitch=true; a.playbackRate=1; a.volume=0.9; a.currentTime=0; a.play().catch(()=>{}); }
-  else if(actx) synthStart();
+let musicEl=null, tailEl=null, tapeTimer=null, soundOwner=null, previewBus=null, sampleTimer=null;
+function soundDestination(){
+  if(soundOwner!=="preview") return actx.destination;
+  if(!previewBus){ previewBus=actx.createGain(); previewBus.connect(actx.destination); }
+  return previewBus;
+}
+function cancelStudioSound(owner){
+  if(soundOwner!==owner) return;
+  soundOwner=null;
+  clearTimeout(sampleTimer); clearInterval(tapeTimer);
+  musicEl?.pause(); tailEl?.pause(); musicEl=null; tailEl=null;
+  for(const clip of Object.values(A.snd)) if(clip!==weddingSource) clip.pause();
+  previewBus?.disconnect(); previewBus=null;
+  synthStop();
+  try{ speechSynthesis.cancel(); }catch{}
+}
+function claimSound(owner){
+  if(soundOwner && soundOwner!==owner) cancelStudioSound(soundOwner);
+  soundOwner=owner;
+}
+function startMusic(offset=0){
+  const a=A.snd.wedding??weddingSource, owner=soundOwner;
+  if(a && !a.error){
+    clearInterval(tapeTimer); tailEl=null; musicEl=a;
+    a.loop=true; a.preservesPitch=true; a.playbackRate=1; a.volume=.9; a.currentTime=offset;
+    return a.play().then(()=>{
+      if(musicEl!==a || soundOwner!==owner) return false;
+      audioStatus("혼례 음악 재생 중"); return true;
+    },error=>{ if(musicEl===a && soundOwner===owner) reportAudioError(error); return false; });
+  }
+  if(actx?.state==="running" && owner!=="test") synthStart();
+  audioStatus("원본 혼례 음악 파일을 읽을 수 없습니다.");
+  return Promise.resolve(false);
 }
 function stopMusic(){ // 테이프가 늘어지듯 멈춤
   if(musicEl){
-    const a=musicEl; musicEl=null; a.preservesPitch=false; let r=1;
+    const a=musicEl; musicEl=null; tailEl=a; a.preservesPitch=false; let r=1;
     clearInterval(tapeTimer);
-    tapeTimer=setInterval(()=>{ r-=0.06; if(r<=0.25){ clearInterval(tapeTimer); a.pause(); a.playbackRate=1; return; } a.playbackRate=r; a.volume=Math.max(0,a.volume-0.05); },40);
+    tapeTimer=setInterval(()=>{ r-=0.06; if(r<=0.25){ clearInterval(tapeTimer); a.pause(); a.playbackRate=1; tailEl=null; return; } a.playbackRate=r; a.volume=Math.max(0,a.volume-0.05); },40);
   }
   synthStop();
 }
 function scareSound(){
   if(playFile("scare")) return; if(!actx) return;
-  const ac=actx,t=ac.currentTime,out=ac.createGain(); out.gain.value=0.9; out.connect(ac.destination);
+  const ac=actx,t=ac.currentTime,out=ac.createGain(); out.gain.value=0.9; out.connect(soundDestination());
   const n=noiseSrc(ac,1.2), hp=ac.createBiquadFilter(), ng=ac.createGain();
   hp.type="highpass"; hp.frequency.value=800; ng.gain.setValueAtTime(0.6,t); ng.gain.exponentialRampToValueAtTime(0.001,t+1.1);
   n.connect(hp); hp.connect(ng); ng.connect(out); n.start(t);
@@ -451,10 +490,10 @@ function scareSound(){
 }
 function shutterSound(){
   if(playFile("shutter")) return; if(!actx) return;
-  const ac=actx,t=ac.currentTime;
+  const ac=actx,t=ac.currentTime,out=soundDestination();
   [0,0.07].forEach(d=>{ const n=noiseSrc(ac,0.05), g=ac.createGain(), bp=ac.createBiquadFilter();
     bp.type="bandpass"; bp.frequency.value=3000; g.gain.setValueAtTime(0.5,t+d); g.gain.exponentialRampToValueAtTime(0.001,t+d+0.05);
-    n.connect(bp); bp.connect(g); g.connect(ac.destination); n.start(t+d); });
+    n.connect(bp); bp.connect(g); g.connect(out); n.start(t+d); });
 }
 
 /* ---------------- 음성 안내 ---------------- */
@@ -465,6 +504,16 @@ function say(fileKey, text, opt={}){
   if(playFile(fileKey)) return;
   try{ const u=new SpeechSynthesisUtterance(text); u.lang="ko-KR"; u.rate=opt.rate??0.95; u.pitch=opt.pitch??1; if(koVoice) u.voice=koVoice;
        speechSynthesis.cancel(); speechSynthesis.speak(u); }catch(e){}
+}
+function playStudioCue(key,offset=0){
+  if(key==="music") return startMusic(offset);
+  if(key==="announce") say("v_start","사진 촬영을 시작합니다.");
+  else if(key==="c3") say("v3","셋");
+  else if(key==="c2") say("v2","둘");
+  else if(key==="c1"){
+    stopMusic(); scareSound(); say("v1","하나...",{rate:.55,pitch:.1});
+    audioStatus("얼굴 공개 · 효과음");
+  }else if(key==="shot"){ shutterSound(); audioStatus("셔터음"); }
 }
 
 /* ---------------- 카메라 + 포즈 ---------------- */
@@ -646,22 +695,24 @@ let photoReady=false, photoId=0, downloadState="new", savedAt=null;
 
 function setState(s,now){ state=s; stateT=now; syncPhoto(); director?.record(["관객 대기","연출 시작","촬영 결과 표시","관객 퇴장 대기"][s]); }
 const CUES=[
-  { k:null,      f:()=>startMusic() },
-  { k:"announce",f:()=>say("v_start","사진 촬영을 시작합니다.") },
-  { k:"c3",      f:()=>{ count=3; say("v3","셋"); } },
-  { k:"c2",      f:()=>{ count=2; say("v2","둘"); } },
-  { k:"c1",      f:(now)=>{ count=1; ghostT=now; vidReveal(); stopMusic(); scareSound(); say("v1","하나...",{rate:0.55,pitch:0.1}); } },
+  { k:null,      f:()=>void playStudioCue("music") },
+  { k:"announce",f:()=>playStudioCue("announce") },
+  { k:"c3",      f:()=>{ count=3; playStudioCue("c3"); } },
+  { k:"c2",      f:()=>{ count=2; playStudioCue("c2"); } },
+  { k:"c1",      f:(now)=>{ count=1; ghostT=now; vidReveal(); playStudioCue("c1"); } },
   { k:"shot",    f:()=>{ count=0; capturePending=true; } },
 ];
 function startSeq(now){
   if(!started || state===S.SEQ || state===S.SHOW) return;
+  claimSound("live");
   if(!P.init){ P.cx=W/2; P.sw=W*0.12; P.top=H*0.3; P.init=true; }
   computeT(); showSeconds=CFG.show; sceneActors=CFG.actorLayout; sceneSwap=CFG.swapActors;
   monitor.lock(); storeTurn(); clearResult();
   cueIdx=0; count=0; ghostT=-1; capturePending=false; vidHold(); setState(S.SEQ,now);
 }
 function resetAll(now){
-  vidHold(); stopMusic(); try{speechSynthesis.cancel();}catch(e){}
+  vidHold();
+  if(soundOwner==="live") { stopMusic(); try{speechSynthesis.cancel();}catch(e){} }
   count=0; ghostT=-1; capturePending=false; flash=0; P.init=false;
   monitor.resetWindows(); delay=rnd(CFG.dmin,CFG.dmax);
   setState(monitor.locked?S.COOL:S.IDLE,now);
@@ -971,7 +1022,7 @@ function stageFrame(now){
     if(state===S.SEQ) drawCharacters(now,t,ghost,capturePending);
     ctx.restore();
     if(ghost && !capturePending) glitch(gt<0.5?8:2);
-    if(capturePending){ takePhoto(); capturePending=false; shutterSound(); flash=1; setState(S.SHOW,now); }
+    if(capturePending){ takePhoto(); capturePending=false; playStudioCue("shot"); flash=1; setState(S.SHOW,now); }
     else {
       const s=Math.min(W,H);
       if(state===S.IDLE && !detection?.stableMs){ const a=0.6+0.4*Math.sin(now/600);
@@ -1259,6 +1310,7 @@ function updateOutputStatus(now,force=false){
     $(id).textContent=VID[actor]?.readyState>=2?"WebM 준비됨":"영상 준비 대기";
   }
   $("#armOutput").disabled=!started;
+  $("#soundCheck").disabled=armed || state===S.SEQ || state===S.SHOW;
   $("#armOutput").ariaPressed=String(armed);
   $("#armOutput").textContent=armed?"자동 촬영 일시정지":"자동 촬영 시작";
   $("#blackout").ariaPressed=String(blackout);
@@ -1278,11 +1330,13 @@ function matchesProjectorPopup(popup,query,value){
 }
 function showDemo(mode){
   const url=new URL(projectorUrl); url.searchParams.set("demo",mode);
+  const rehearse=mode!=="camera" && !armed && state!==S.SEQ && state!==S.SHOW;
+  if(rehearse) director.prepareSound();
   const popup=window.open(url,`yahan-demo-${mode}`,"popup,width=1240,height=760");
   const status=$("#demoNotice");
   status.hidden=Boolean(popup);
   if(!popup){ status.textContent=`${demoTitles[mode]} 창을 열려면 주소창에서 팝업을 허용하세요.`; return; }
-  if(mode!=="camera" && !armed && state!==S.SEQ && state!==S.SHOW) director.startDemo();
+  if(rehearse) director.startDemo();
 }
 if(splitMode){
   window.yahanProjection={frame(view,popup){
@@ -1323,7 +1377,11 @@ if(splitMode){
     configureDisplay({...CFG.displays[$("#displayView").value],[key]:value});
   };
   $("#resetDisplay").onclick=()=>configureDisplay(displayDefaults);
-  $("#armOutput").onclick=()=>{ armed=!armed; monitor.resetWindows(); director?.record(armed?"자동 촬영 허용":"자동 촬영 일시정지"); updateOutputStatus(performance.now(),true); };
+  $("#armOutput").onclick=()=>{
+    armed=!armed;
+    if(armed && (soundOwner==="preview" || soundOwner==="test")) cancelStudioSound(soundOwner);
+    monitor.resetWindows(); director?.record(armed?"자동 촬영 허용":"자동 촬영 일시정지"); updateOutputStatus(performance.now(),true);
+  };
   $("#blackout").onclick=toggleBlackout;
   for(const id of ["guideOutput","rehearsalOutput"]) $("#"+id).onchange=()=>updateOutputStatus(performance.now(),true);
   setInterval(()=>{const now=performance.now(); updateOutputStatus(now,true); if(!started) updatePanel(now);},500);
@@ -1351,7 +1409,23 @@ if(splitMode){
   director=createStudioDirector($,{settings:()=>CFG,apply:applyDirectorSettings,
     changeActor:(actor,change)=>applyDirectorSettings({...CFG,actorLayout:{...CFG.actorLayout,[actor]:{...CFG.actorLayout[actor],...change}}}),
     draw:drawRehearsal,stopMedia:()=>Object.values(previewMedia).forEach(clip=>clip.pause()),
-    canPlayAudio:()=>!armed && state!==S.SEQ && state!==S.SHOW});
+    canPlayAudio:()=>!armed && state!==S.SEQ && state!==S.SHOW,
+    prepareAudio:()=>{ if(soundOwner==="test") cancelStudioSound("test"); void prepareStudioAudio().catch(reportAudioError); },
+    playCue:cue=>{ claimSound("preview"); void playStudioCue(cue.key,cue.offset); },
+    stopAudio:()=>{ if(soundOwner==="preview"){ cancelStudioSound("preview"); audioStatus(""); } }});
+  let sampleId=0;
+  $("#soundCheck").onclick=()=>{
+    if(armed || state===S.SEQ || state===S.SHOW) return;
+    const id=++sampleId;
+    director.stop(); cancelStudioSound("test"); claimSound("test");
+    audioStatus("원본 혼례 음악을 여는 중…");
+    void startMusic().then(playing=>{
+      if(!playing || soundOwner!=="test" || id!==sampleId) return;
+      sampleTimer=setTimeout(()=>{
+        cancelStudioSound("test"); audioStatus("소리 확인 완료 · 들리지 않았다면 탭 음소거와 Windows 출력 장치를 확인하세요.");
+      },3000);
+    });
+  };
   $("#restoreTiming").onclick=()=>{
     const keys=["dmin","dmax","lead","beat","show","seatHold","exitHold","readyDelay"];
     applyDirectorSettings({...CFG,...Object.fromEntries(keys.map(key=>[key,DEF[key]]))});
@@ -1378,7 +1452,7 @@ async function boot(){
   starting=true;
   const msg=$("#msg"); msg.style.color="#e9dcc3"; msg.textContent="카메라와 인식 모델을 불러오는 중…";
   try{
-    actx = actx || new (window.AudioContext||window.webkitAudioContext)(); await actx.resume();
+    await prepareStudioAudio();
     try{ speechSynthesis.speak(new SpeechSynthesisUtterance(" ")); }catch(e){}
     await Promise.all([reconnect(),initPose(),waitForWeddingMusic()]);
     $("#start").style.display="none";

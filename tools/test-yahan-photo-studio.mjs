@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import vm from 'node:vm';
 import {ExhibitionCamera} from '../site/works/wedding/yahan-photo-studio/camera.mjs';
 import {allowAutomatic,composition,demoPanels,displayDefaults,OutputRegistry,stageSize} from '../site/works/wedding/yahan-photo-studio/output.mjs';
-import {actorFrames,PreviewClock,previewFrame,previewSchedule,studioTiming} from '../site/works/wedding/yahan-photo-studio/studio-timeline.mjs';
+import {actorFrames,PreviewClock,previewAudioCues,previewFrame,previewSchedule,studioTiming} from '../site/works/wedding/yahan-photo-studio/studio-timeline.mjs';
 import {portableStudioSettings} from '../site/works/wedding/yahan-photo-studio/director.mjs';
 import {CalibrationCapture, measurePeople, SAMPLE_W, SAMPLE_H, SeatingMonitor} from '../site/works/wedding/yahan-photo-studio/seating.mjs';
 import {loadSettings, loadTurn, normalizeSettings, settingsKey} from '../site/works/wedding/yahan-photo-studio/settings.mjs';
@@ -236,6 +236,19 @@ test('default actor geometry retains both original anchors, with independent lay
   const moved=actorFrames(t,width,height,pose,t.announce,null,edit.actorLayout,edit.swapActors);
   assert.ok(Math.abs(moved[0].x-(frames[1].x+128))<1e-7);
   assert.equal(moved[1].x,frames[0].x);
+});
+
+test('rehearsal sound cues follow photo studio music, countdown, reveal and shutter without replaying skipped cues',()=>{
+  const schedule=previewSchedule(normalizeSettings({}));
+  const at=key=>schedule.ranges.find(cue=>cue.key===key).start;
+  assert.deepEqual(previewAudioCues(schedule,null,0),[]);
+  assert.deepEqual(previewAudioCues(schedule,0,at('music')), [{key:'music',offset:0}]);
+  const heard=previewAudioCues(schedule,at('music'),at('shot'));
+  assert.deepEqual(heard.map(cue=>cue.key),['announce','c3','c2','c1','shot']);
+  assert.deepEqual(previewAudioCues(schedule,at('c1'),at('c1')+.05),[]);
+  assert.deepEqual(previewAudioCues(schedule,null,at('c2')+.5),[{key:'music',offset:at('c2')+.5-at('music')}]);
+  assert.deepEqual(previewAudioCues(schedule,null,at('c1')),[{key:'c1'}]);
+  assert.deepEqual(previewAudioCues(schedule,null,at('result')),[]);
 });
 
 test('portable director profiles keep display and placement settings without camera IDs or private calibration',()=>{

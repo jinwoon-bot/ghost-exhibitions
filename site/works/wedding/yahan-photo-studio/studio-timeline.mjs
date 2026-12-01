@@ -49,6 +49,17 @@ export function previewFrame(schedule,position) {
   return {phase,t,ghostTime,count,position,mediaTime:ghost ? REVEAL_FROM+ghostTime*REVEAL_RATE : HOLD_T};
 }
 
+export function previewAudioCues(schedule,previous,position){
+  const {wait,timing,ranges}=schedule;
+  const events=ranges.filter(({key})=>['music','announce','c3','c2','c1','shot'].includes(key));
+  if(previous===null || position<previous){
+    const crossed=events.filter(({key,start})=>key!=='music' && position>=start && position-start<.06).map(({key})=>({key}));
+    if(position>=wait && position<wait+timing.c1 && !crossed.some(({key})=>key==='c1')) crossed.unshift({key:'music',offset:position-wait});
+    return crossed;
+  }
+  return events.filter(({start})=>previous<start && start<=position).map(({key})=>({key,offset:key==='music'?position-wait:0}));
+}
+
 export class PreviewClock {
   constructor(schedule){ this.schedule=schedule; this.stop(); }
   stop(){ this.state='idle'; this.position=0; this.at=null; }
