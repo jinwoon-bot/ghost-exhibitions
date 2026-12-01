@@ -1,8 +1,24 @@
 export const outputViews = ['combined', 'left', 'right'];
+export const demoViews = ['camera', 'beam', 'both'];
+export const demoTitles = {camera:'관객 웹캠', beam:'빔 화면', both:'관객 + 빔'};
 export const formats = {
   standard: [16, 9], classic: [4, 3], portrait: [9, 16], wide: [32, 9],
 };
 export const displayDefaults = {fit:'contain', mirror:false, brightness:100, zoom:100, x:0, y:0};
+
+export function demoPanels(view,width,height){
+  const full={x:0,y:0,width,height};
+  if(view==='camera') return [{key:'camera',...full}];
+  if(view==='beam') return [{key:'beam',...full}];
+  if(view!=='both') return [];
+  const gutter=Math.max(0,Math.min(Math.max(width,height)-2,Math.max(2,Math.round(Math.min(width,height)*.003))));
+  if(width>=height){
+    const mid=Math.floor((width-gutter)/2), start=mid+gutter;
+    return [{key:'camera',...full,width:mid},{key:'beam',...full,x:start,width:width-start}];
+  }
+  const mid=Math.floor((height-gutter)/2), start=mid+gutter;
+  return [{key:'camera',...full,height:mid},{key:'beam',...full,y:start,height:height-start}];
+}
 
 export function stageSize(format, quality) {
   const [x,y] = formats[format] ?? formats.standard;

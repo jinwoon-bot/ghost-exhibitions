@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import vm from 'node:vm';
 import {ExhibitionCamera} from '../site/works/wedding/yahan-photo-studio/camera.mjs';
-import {allowAutomatic,composition,displayDefaults,OutputRegistry,stageSize} from '../site/works/wedding/yahan-photo-studio/output.mjs';
+import {allowAutomatic,composition,demoPanels,displayDefaults,OutputRegistry,stageSize} from '../site/works/wedding/yahan-photo-studio/output.mjs';
 import {actorFrames,PreviewClock,previewFrame,previewSchedule,studioTiming} from '../site/works/wedding/yahan-photo-studio/studio-timeline.mjs';
 import {portableStudioSettings} from '../site/works/wedding/yahan-photo-studio/director.mjs';
 import {CalibrationCapture, measurePeople, SAMPLE_W, SAMPLE_H, SeatingMonitor} from '../site/works/wedding/yahan-photo-studio/seating.mjs';
@@ -318,4 +318,20 @@ test('live capture requires the selected projection set; blackout, guide and mis
   assert.equal(registry.ready('single',1800),false);
   assert.equal(allowAutomatic({armed:true,rehearsal:true,outputReady:false}),true);
   assert.equal(allowAutomatic({armed:false,rehearsal:true,outputReady:true}),false);
+});
+
+test('demo windows fit one source or two non-overlapping regions in landscape and portrait',()=>{
+  const single={x:0,y:0,width:1920,height:1080};
+  assert.deepEqual(demoPanels('camera',1920,1080),[{key:'camera',...single}]);
+  assert.deepEqual(demoPanels('beam',1920,1080),[{key:'beam',...single}]);
+  const [left,right]=demoPanels('both',1920,1080);
+  assert.equal(left.key,'camera'); assert.equal(right.key,'beam');
+  assert.ok(left.width<right.x && right.x+right.width===1920);
+  assert.equal(left.height,right.height);
+  const [top,bottom]=demoPanels('both',1080,1920);
+  assert.ok(top.height<bottom.y && bottom.y+bottom.height===1920);
+  assert.equal(top.width,bottom.width);
+  const registry=new OutputRegistry();
+  for(const view of ['camera','beam','both']) assert.equal(registry.receive(view,{closed:false},0),false);
+  assert.equal(registry.ready('single',0),false);
 });

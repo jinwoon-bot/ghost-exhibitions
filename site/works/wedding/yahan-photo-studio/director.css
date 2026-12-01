@@ -60,6 +60,8 @@ html.studio-layout{height:auto;min-height:100%;overflow:auto;color-scheme:dark;s
 #desk .metrics{border-block:1px solid var(--border);padding:.7rem 0}
 #desk :is(.metrics,.active-assets) dd{margin:.25rem 0 0;font-size:.84rem;overflow-wrap:anywhere}
 #desk .active-assets{grid-template-columns:repeat(2,minmax(0,1fr))}
+#desk .demo-bar{display:grid;gap:.35rem;border-top:1px solid var(--border);padding-top:.65rem}
+#desk .demo-bar strong{font-size:.88rem;margin-right:.25rem}
 #desk meter{width:100%;height:.55rem}
 #desk #stageWell:fullscreen{aspect-ratio:auto;width:100%;height:100%}
 #desk #stageWell:fullscreen canvas{object-fit:contain}

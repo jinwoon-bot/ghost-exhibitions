@@ -90,6 +90,10 @@
         <div id="stageWell"><canvas id="rehearsalCanvas" hidden></canvas><div id="actorOverlay" hidden></div></div>
         <dl class="active-assets"><div><dt>몽달귀신</dt><dd id="assetGroom">불러오는 중</dd></div><div><dt>손각시</dt><dd id="assetBride">불러오는 중</dd></div></dl>
         <output id="programStatus" class="muted"></output><output id="programElapsed" class="muted"></output>
+        <div class="demo-bar" role="group" aria-label="시연 창">
+          <div class="row"><strong>시연 창</strong><button type="button" data-demo="camera">관객만</button><button type="button" data-demo="beam">빔 화면만</button><button type="button" data-demo="both">관객 + 빔</button></div>
+          <p class="muted">열린 창에서 <kbd>F</kbd>로 전체화면 전환</p><output id="demoNotice" class="muted" aria-live="polite" hidden></output>
+        </div>
       </section>
       <section id="rehearsalDesk" class="plate" aria-labelledby="rehearsalTitle">
         <div class="section-head"><h2 id="rehearsalTitle">미리보기 플레이어</h2><span id="playerState" class="badge">대기</span></div>
@@ -239,7 +243,7 @@ import { FilesetResolver, PoseLandmarker } from "./mediapipe/vision_bundle.mjs";
 import {clamp, defaults as DEF, loadSettings, loadTurn, normalizeRect, normalizeSettings, storeSettings, turnKey} from "./settings.mjs";
 import {CalibrationCapture, measurePeople, SAMPLE_W, SAMPLE_H, SeatingMonitor} from "./seating.mjs";
 import {ExhibitionCamera} from "./camera.mjs";
-import {allowAutomatic,displayDefaults,OutputRegistry,stageSize} from "./output.mjs";
+import {allowAutomatic,demoTitles,demoViews,displayDefaults,OutputRegistry,stageSize} from "./output.mjs";
 import {actorFrames,HOLD_T,PHOTO_FRAME_T,REVEAL_FROM,REVEAL_RATE,studioTiming} from "./studio-timeline.mjs";
 import {createStudioDirector} from "./director.mjs";
 
@@ -1268,10 +1272,21 @@ function showOutput(view){
   if(!popup){ outputNotice("팝업이 차단되었습니다. 주소창에서 이 사이트의 팝업을 허용한 뒤 다시 여세요."); return; }
   outputNotice(`${outputTitles[view]} 출력 창을 열었습니다. 빔 화면으로 옮긴 뒤 F를 누르세요.`);
 }
+function matchesProjectorPopup(popup,query,value){
+  return popup.opener===window && popup.location.origin===location.origin && popup.location.pathname===projectorUrl.pathname &&
+    new URLSearchParams(popup.location.search).get(query)===value;
+}
+function showDemo(mode){
+  const url=new URL(projectorUrl); url.searchParams.set("demo",mode);
+  const popup=window.open(url,`yahan-demo-${mode}`,"popup,width=1240,height=760");
+  const status=$("#demoNotice");
+  status.hidden=Boolean(popup);
+  if(!popup){ status.textContent=`${demoTitles[mode]} 창을 열려면 주소창에서 팝업을 허용하세요.`; return; }
+  if(mode!=="camera" && !armed && state!==S.SEQ && state!==S.SHOW) director.startDemo();
+}
 if(splitMode){
   window.yahanProjection={frame(view,popup){
-    if(popup.opener!==window || popup.location.origin!==location.origin || popup.location.pathname!==projectorUrl.pathname ||
-       new URLSearchParams(popup.location.search).get("view")!==view) return null;
+    if(!matchesProjectorPopup(popup,"view",view)) return null;
     const at=performance.now();
     if(!outputRegistry.receive(view,popup,at)) return null;
     if(!usedOutputs().includes(view)) return {kind:"black"};
@@ -1280,8 +1295,21 @@ if(splitMode){
     if(blackout) return {kind:"black"};
     if($("#guideOutput").checked) return {kind:"guide",canvas,options:CFG.displays[view]};
     return started?{kind:"program",canvas,options:CFG.displays[view]}:{kind:"black"};
+  },demo(mode,popup){
+    if(!demoViews.includes(mode) || !matchesProjectorPopup(popup,"demo",mode)) return null;
+    const at=performance.now(), live=started?stageFrame(at):null;
+    const cameraFrame=mode!=="beam" && camera.flowing(at) && video.readyState>=2?
+      {kind:"camera",video,options:{...displayDefaults,mirror:CFG.mirror,brightness:CFG.brightness}}:null;
+    if(mode==="camera") return {camera:cameraFrame};
+    if(blackout) return {camera:cameraFrame,beam:{kind:"black"}};
+    const preview=!armed && state!==S.SEQ && state!==S.SHOW?director?.frameForDemo(at):null;
+    const options=CFG.outputMode==="pair"?displayDefaults:CFG.displays.combined;
+    const beam=preview?{kind:"program",canvas:preview,options}:
+      $("#guideOutput").checked?{kind:"guide",canvas:cv,options}:live?{kind:"program",canvas:live,options}:null;
+    return {camera:cameraFrame,beam};
   }};
   for(const button of document.querySelectorAll("[data-output]")) button.onclick=()=>showOutput(button.dataset.output);
+  for(const button of document.querySelectorAll("[data-demo]")) button.onclick=()=>showDemo(button.dataset.demo);
   for(const id of outputConfigFields) $("#"+id).onchange=event=>{
     if(id!=="outputMode" && (state===S.SEQ || state===S.SHOW)){ syncOutputSettings(); return; }
     CFG=normalizeSettings({...CFG,[id]:event.target.value});

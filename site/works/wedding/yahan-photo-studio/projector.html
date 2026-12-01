@@ -7,10 +7,16 @@
   <style>
     html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;cursor:none;}
     canvas{display:block;width:100%;height:100%;}
+    [hidden]{display:none!important;}
+    html:not(:fullscreen) body.demo{cursor:default;}
+    #demoFullscreen{position:fixed;top:12px;right:12px;border:1px solid #666258;border-radius:6px;background:#161611e8;color:#f1eee7;
+      padding:.55rem .75rem;font:.9rem system-ui,sans-serif;cursor:pointer;}
+    html:fullscreen #demoFullscreen{display:none;}
   </style>
 </head>
 <body>
   <canvas aria-label="야한(夜限) 사진관 빔 송출 화면"></canvas>
+  <button id="demoFullscreen" type="button" hidden>전체화면 (F)</button>
   <script type="module" src="./projector.mjs"></script>
 </body>
 </html>

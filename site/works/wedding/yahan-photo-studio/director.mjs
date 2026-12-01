@@ -187,5 +187,12 @@ export function createStudioDirector($,{settings,apply,changeActor,draw,stopMedi
     lastUI=-Infinity; show();
   }
   refresh();
-  return {record,refresh,stop};
+  return {record,refresh,stop,
+    startDemo(){ if(clock.state==='idle' || clock.state==='finished') play(true); },
+    frameForDemo(at){
+      if(clock.state==='idle') return null;
+      if(at-lastDraw>=(clock.state==='playing'?15:110)) show(at);
+      return canvas;
+    },
+  };
 }
