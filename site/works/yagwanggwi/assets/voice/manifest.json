@@ -13,5 +13,13 @@
     "count-11.wav",
     "count-12.wav"
   ],
-  "reveal": "last-line.wav"
+  "reveal": "last-line.wav",
+  "reactions": {
+    "startled": "react-startled.wav",
+    "stop": "react-stop.wav",
+    "again": "react-again.wav",
+    "counting": "react-counting.wav",
+    "wait": "react-wait.wav"
+  },
+  "banished": "banished.wav"
 }

@@ -1,6 +1,6 @@
-import { DEFAULT_CLAP_INTERVAL } from './clap.mjs?v=double-clap';
+import { DEFAULT_CLAP_INTERVAL } from './clap.mjs?v=count-down-v3';
 
-const link = new URL('./clap-worklet.mjs?v=double-clap',import.meta.url);
+const link = new URL('./clap-worklet.mjs?v=count-down-v3',import.meta.url);
 
 function help(error) {
   if (error.name === 'NotAllowedError' || error.name === 'SecurityError') return '권한이 거부됐습니다. 브라우저 주소창의 마이크 설정을 확인하세요.';
@@ -17,6 +17,7 @@ export class Microphone {
     this.status = '연결 대기';
     this.level = this.floor = 0;
     this.count = 0;
+    this.lastDetected = -Infinity;
     this.sensitivity = .55;
     this.interval = DEFAULT_CLAP_INTERVAL;
   }
@@ -107,7 +108,11 @@ export class Microphone {
         this.level = data.level;
         this.floor = data.floor;
         this.statusIs(data.calibrating ? '주변 소음 측정 중' : '마이크 감지 중');
-        if (data.clap) { this.count++; this.onClap(); }
+        if (data.clap) {
+          this.lastDetected = performance.now();
+          this.count++;
+          this.onClap();
+        }
       };
       for (const track of stream.getAudioTracks()) track.onended = () =>
         this.stop('마이크 연결이 끊겼습니다. 장치를 다시 연결하거나 Space를 사용하세요.');

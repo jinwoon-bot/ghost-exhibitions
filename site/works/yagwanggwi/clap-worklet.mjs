@@ -1,4 +1,4 @@
-import { ClapDetector } from './clap.mjs?v=double-clap';
+import { ClapDetector } from './clap.mjs?v=count-down-v3';
 
 class Claps extends AudioWorkletProcessor {
   constructor() {
