@@ -2,8 +2,8 @@
   {
     "id": "yagwanggwi",
     "title": "야광귀 — 하나, 둘, 셋…",
-    "tagline": "손뼉을 치면, 그 귀신은 하나부터 다시 센다.",
-    "description": "어둠 속에 낡은 체 하나가 놓여 있습니다. 손뼉을 치면 세던 소리가 끊기고 망 뒤에서 눈이 떠집니다.",
+    "tagline": "하나씩 뜨는 눈을 손뼉으로 감긴다.",
+    "description": "야광귀가 체 구멍을 셀 때마다 눈이 하나씩 열립니다. 손뼉을 쳐서 눈을 모두 감기면 야광귀가 물러납니다.",
     "input": "마이크 · 박수",
     "entry": "works/yagwanggwi/index.html",
     "standalone": true

@@ -17,16 +17,6 @@ html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 }
 #picture {
   position: absolute; inset: 0; width: 100%; height: 100%; display: block;
-  transform: scale(var(--push, 1)); transform-origin: 50% 50%;
-}
-.apparition {
-  position: absolute; inset: 0; width: 100%; height: 100%;
-  object-fit: contain; transform-origin: 50% 31%; opacity: 0;
-  pointer-events: none;
-}
-#approach-film {
-  position: absolute; inset: 0; width: 100%; height: 100%;
-  transform: scale(1.27); opacity: 0; pointer-events: none;
 }
 #welcome {
   align-items: end;
@@ -73,7 +63,7 @@ dialog::backdrop { background: #030303b5; }
 .boards h3 { margin: 0 0 .55rem; color: #cfbb98; font-size: .92rem; }
 .boards label { display: flex; align-items: center; justify-content: space-between; gap: .35rem; margin: .45rem 0; }
 .boards label:has(input[type="checkbox"]) { justify-content: flex-start; }
-.boards .range { display: grid; grid-template-columns: 5.5rem 1fr 3.6rem; }
+.boards .range { display: grid; grid-template-columns: minmax(5.4rem, 1fr) minmax(3rem, 1.2fr) 3.8rem; }
 select { max-width: 14rem; min-width: 7rem; }
 input[type="number"] { width: 4.3rem; }
 input[type="range"] { width: 100%; min-width: 2rem; accent-color: #aa9976; }
@@ -94,3 +84,5 @@ output { color: #cdbfa6; }
   #welcome { justify-items: center; text-align: center; }
   .invitation { margin-left: 0; }
 }
+
+#last-clap, #valid-claps, #appearances { font-variant-numeric: tabular-nums; }

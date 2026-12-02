@@ -1,6 +1,7 @@
-import { LAST_LINE, NUMBERS } from './score.mjs?v=double-clap';
+import { FAREWELL, MUTTER, NUMBERS, REACTIONS } from './score.mjs?v=count-down-v3';
 
 const voiceRoot = new URL('./assets/voice/', import.meta.url);
+const lines = new Map([...REACTIONS, ['wait', MUTTER], ['banished', FAREWELL]]);
 const audioFile = /^[a-z0-9_-]+\.(wav|mp3|ogg)$/i;
 
 function makeSample(ctx, duration, shape, seed = 137, channels = 1) {
@@ -74,25 +75,8 @@ export class Sound {
     this.bank = {
       touch: makeSample(ctx,.23,(t, w, l, m) => (m*.66+(w-m)*.18)*Math.exp(-t*28) +
         .10*Math.sin(t*2*Math.PI*590)*Math.exp(-t*43), 807),
-      scratch: makeSample(ctx,1.05,(t,w,l,m) => (m*.92+(w-m)*.19)*
-        (.13 + .78*Math.max(0,Math.sin(t*36+.8*Math.sin(t*19)))**3)*envelope(t,.09,.22,1.05), 245),
-      breath: makeSample(ctx,1.83,(t,w,l,m) =>
-        (l*.49 + m*.71 + (w-m)*.082) *
-        (.67+.21*Math.sin(t*13.9+Math.sin(t*6.3))+.065*Math.sin(t*102)) *
-        Math.sin(Math.PI*Math.min(1,t/1.83))**1.35, 414),
       wood: makeSample(ctx,.90,(t,w,l,m) => (m*.66 + .08*Math.sin(t*1700+t*t*250))*
         (.21+.29*Math.sin(t*27)**2)*envelope(t,.13,.34,.90), 97),
-      reed: makeSample(ctx,1.45,(t,w,l,m) => {
-        const phase = 2*Math.PI*(216*t-37*t*t)+1.3*Math.sin(t*12);
-        const strain = .15+.85*Math.max(0,Math.sin(t*9.5+.8*Math.sin(t*17)))**2;
-        return (m*.58+(w-m)*.09+.11*Math.sin(phase)+.02*Math.sin(phase*2.73)) *
-          strain*envelope(t,.08,.44,1.45);
-      }, 579),
-      impact: makeSample(ctx,.64,(t,w,l,m) => {
-        const crack = (m*.55+(w-m)*.22)*Math.exp(-t*39);
-        const thud = (.43*Math.sin(2*Math.PI*(112*t-39*t*t))+.51*l)*Math.exp(-t*8.6);
-        return (crack+thud)*envelope(t,.009,.18,.64);
-      }, 3107),
     };
   }
 
@@ -117,7 +101,7 @@ export class Sound {
     const ctx = this.ctx;
     const entries = [
       ...NUMBERS.map((_, i) => [String(i + 1), config.count?.[i]]),
-      ['reveal', config.reveal],
+      ...[...lines.keys()].map(key => [key, key === 'banished' ? config.banished : config.reactions?.[key]]),
     ].filter(([,file]) => typeof file === 'string' && audioFile.test(file));
     await Promise.all(entries.map(async ([slot,file]) => {
       try {
@@ -135,7 +119,7 @@ export class Sound {
   }
 
   voiceStatus() {
-    if (this.recordings.size === NUMBERS.length + 1) return '동봉 한국어 합성 음원';
+    if (this.recordings.size === NUMBERS.length + lines.size) return '한국어 WAV 18개 · 숫자·반응·퇴치';
     if (this.localKorean()) return this.recordings.size ? '동봉 음원 및 기기 한국어 음성' : '기기의 한국어 음성';
     return this.recordings.size ? '일부 동봉 음원' : '한국어 음성 없음 · 효과음 재생';
   }
@@ -152,7 +136,7 @@ export class Sound {
     if (settings.muted || !settings.voice || !settings.master) this.stopVoice();
   }
 
-  play(buffer, { bus=this.foley, volume=.2, pitch=1, pan=0, panEnd=pan, cutoff=4500, when=0, voice=false, reflection=0 } = {}) {
+  play(buffer, { bus=this.foley, volume=.2, pitch=1, pan=0, panEnd=pan, cutoff=4500, endCutoff=cutoff, when=0, voice=false, reflection=0, endVolume=volume } = {}) {
     if (!buffer || this.ctx?.state !== 'running') return;
     const ctx = this.ctx, start = ctx.currentTime + when;
     const source = ctx.createBufferSource(), tone = ctx.createBiquadFilter();
@@ -160,12 +144,15 @@ export class Sound {
     source.buffer = buffer;
     source.playbackRate.value = pitch;
     tone.type = 'lowpass';
-    tone.frequency.value = cutoff;
+    const end = start + buffer.duration / pitch;
+    tone.frequency.setValueAtTime(cutoff,start);
+    if (endCutoff !== cutoff) tone.frequency.exponentialRampToValueAtTime(endCutoff,end);
     tone.Q.value = .32;
     panner.pan.setValueAtTime(pan,start);
     if (panEnd !== pan) panner.pan.linearRampToValueAtTime(panEnd,start+buffer.duration/pitch);
     trim.gain.setValueAtTime(0,start);
     trim.gain.linearRampToValueAtTime(volume,start+.021);
+    if (endVolume !== volume) trim.gain.linearRampToValueAtTime(endVolume,end);
     source.connect(tone).connect(trim).connect(panner).connect(bus);
     const echo = reflection ? ctx.createDelay(.12) : null;
     const reflectionTrim = reflection ? ctx.createGain() : null;
@@ -195,7 +182,7 @@ export class Sound {
     const now = this.ctx.currentTime;
     note.trim.gain.cancelScheduledValues(now);
     note.trim.gain.setTargetAtTime(0,now,.004);
-    note.source.stop(now+.024);
+    try { note.source.stop(now+.024); } catch {}
     this.effects.delete(note);
   }
 
@@ -206,75 +193,69 @@ export class Sound {
     this.utterance = null;
   }
 
-  speak(slot, anger = 0) {
+  speak(slot) {
     this.stopVoice();
-    if (!this.ctx || !this.settings?.voice || this.settings.muted || !this.settings.master) return;
-    const reveal = slot === 'reveal';
+    if (this.ctx?.state !== 'running' || this.settings.muted || !this.settings.master) return;
+    const dialogue = typeof slot === 'string';
+    const leaving = slot === 'banished';
+    const level = dialogue && !leaving ? this.settings.reaction : 1;
+    if (!this.settings.voice || !level) return;
     const buffer = this.recordings.get(String(slot));
     if (buffer) {
-      this.play(buffer, {bus:this.voice, volume:reveal ? .61 : .53,
-        cutoff:reveal ? 6600 : 1550 + anger * 580,
-        pan:reveal ? .025 : -.20 + anger * .07,
-        pitch:reveal ? .95 : .94 - anger * .033,
-        reflection:reveal ? 0 : .18-anger*.05, voice:true});
+      const volume = (dialogue ? .41 : .53) * level;
+      this.play(buffer, {bus:this.voice, volume,
+        cutoff:leaving ? 2000 : dialogue ? 2850 : 1730,
+        endCutoff:leaving ? 740 : undefined,
+        endVolume:leaving ? volume * .19 : undefined,
+        pan:dialogue ? -.05 : -.19,
+        panEnd:leaving ? -.45 : dialogue ? -.05 : -.19,
+        pitch:leaving ? .84 : dialogue ? .89 : .96,
+        reflection:leaving ? .13 : .10, voice:true});
       return;
     }
     const voice = this.localKorean();
-    if (!voice || this.ctx.state !== 'running') return;
-    const utterance = new SpeechSynthesisUtterance(reveal ? LAST_LINE : NUMBERS[slot - 1]);
+    if (!voice) return;
+    const utterance = new SpeechSynthesisUtterance(dialogue ? lines.get(slot) : NUMBERS[slot - 1]);
     utterance.lang = 'ko-KR';
     utterance.voice = voice;
-    utterance.volume = Math.min(.44, this.settings.voice * this.settings.master * (this.settings.safe ? .35 : .60));
-    utterance.rate = reveal ? .77 : .81 - anger * .025;
-    utterance.pitch = reveal ? .71 : .77 - anger * .05;
+    utterance.volume = Math.min(.38, level * this.settings.voice * this.settings.master * (leaving ? .29 : .49));
+    utterance.rate = leaving ? .74 : .86;
+    utterance.pitch = leaving ? .69 : .78;
     utterance.onend = utterance.onerror = () => { if (this.utterance === utterance) this.utterance = null; };
     this.utterance = utterance;
     window.speechSynthesis.speak(utterance);
   }
 
-  event(type, count = 0, anger = 0) {
+  event(type, value = 0, eyes = 0) {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
-    const sample = (name,opts) => this.play(this.bank[name],opts);
+    const room = (level, speed) => this.roomGate.gain.setTargetAtTime(level,now,speed);
     if (type === 'count') {
-      this.roomGate.gain.setTargetAtTime(anger ? .51 : 1,now,.67);
-      this.pressure.gain.setTargetAtTime(anger * .085,now,1.1);
-      this.speak(count,anger);
-      if (count % 3 !== 0) sample('touch',{volume:.19,pan:-.24,when:.52+Math.random()*.32,cutoff:1800});
-      if (count % 4 === 3) sample('wood',{volume:.18,pan:.35,when:.72,cutoff:1230});
+      room(.74,.48);
+      this.pressure.gain.setTargetAtTime(.043 + eyes * .006,now,.7);
+      this.speak(value);
+      if (value % 3 !== 0) this.play(this.bank.touch,{volume:.12,pan:-.24,when:.64,cutoff:1640});
+      if (value % 4 === 3) this.play(this.bank.wood,{volume:.085,pan:.24,when:.87,cutoff:1190});
       return;
     }
     this.stopVoice();
     for (const note of this.effects) this.stop(note);
     if (type === 'interruption') {
-      this.roomGate.gain.setTargetAtTime(.065,now,.064);
-      this.pressure.gain.setTargetAtTime(anger*.100,now,.73);
-      const side = count%2 ? -.27 : .24;
-      sample('touch',{volume:.29,pan:side,cutoff:1580+count*220,pitch:.73+count*.043});
-      sample('breath',{volume:.23+anger*.050,pan:side*.83,panEnd:side*.11,when:.074,cutoff:1650+anger*360,pitch:1.23});
-      if (anger > 1) sample('reed',{volume:.23,pan:-side,panEnd:side*.32,when:.14,cutoff:1820,pitch:.87});
-    } else if (type === 'lunge') {
-      this.roomGate.gain.setTargetAtTime(.018,now,.044);
-      this.pressure.gain.setTargetAtTime(0,now,.16);
-      sample('reed',{volume:.22,pan:-.26,panEnd:0,when:.012,pitch:1.22,cutoff:1750});
-      sample('impact',{volume:this.settings.safe ? .24 : .57,when:.11,cutoff:3050});
-      sample('breath',{volume:.33,pan:.13,panEnd:0,when:.14,cutoff:2880,pitch:1.15});
-    } else if (type === 'reveal') {
-      this.roomGate.gain.setTargetAtTime(.02,now,.095);
-      this.pressure.gain.setTargetAtTime(0,now,.25);
-      sample('touch',{volume:.27,pan:-.12,cutoff:1470,pitch:.66});
-      sample('reed',{volume:.27,pan:.31,panEnd:-.16,cutoff:1950,when:.095,pitch:.81});
-      sample('scratch',{volume:.16,pan:-.29,panEnd:.035,cutoff:2300,when:.48,pitch:.79});
-      sample('breath',{volume:.40,pan:-.38,panEnd:.025,cutoff:2780,when:.55,pitch:.92});
-    } else if (type === 'last-line') {
-      this.speak('reveal');
-    } else if (type === 'quiet') {
-      this.roomGate.gain.setTargetAtTime(.14,now,.65);
+      room(.22,.075);
+      this.pressure.gain.setTargetAtTime(.025,now,.26);
+      this.speak(value);
+      this.play(this.bank.touch,{volume:.13,pan:.17,cutoff:1460});
+    } else if (type === 'mutter') {
+      this.speak('wait');
+    } else if (type === 'farewell') {
+      this.speak('banished');
+    } else if (type === 'banished' || type === 'settle') {
+      room(.025,.43);
       this.pressure.gain.setTargetAtTime(0,now,.35);
-      sample('reed',{volume:.13,pan:.13,panEnd:.31,when:.68,cutoff:950,pitch:.77});
+      if (type === 'banished') this.play(this.bank.wood,{volume:.10,pan:-.17,panEnd:-.34,pitch:.82,cutoff:1100});
     } else if (type === 'reset') {
-      this.roomGate.gain.setTargetAtTime(1,now,.55);
-      this.pressure.gain.setTargetAtTime(0,now,.45);
+      room(.74,.68);
+      this.pressure.gain.setTargetAtTime(0,now,.39);
     }
   }
 

@@ -1,8 +1,8 @@
-import { Score, STATES, thresholds } from './score.mjs?v=floor-rehearsal';
-import { Scene } from './scene.mjs?v=floor-rehearsal';
-import { Sound } from './sound.mjs?v=double-clap';
-import { Microphone } from './microphone.mjs?v=double-clap';
-import { DEFAULT_CLAP_INTERVAL } from './clap.mjs?v=double-clap';
+import { Score, STATES, thresholds, rules } from './score.mjs?v=count-down-v3';
+import { Scene } from './scene.mjs?v=count-down-v3';
+import { Sound } from './sound.mjs?v=count-down-v3';
+import { Microphone } from './microphone.mjs?v=count-down-v3';
+import { DEFAULT_CLAP_INTERVAL } from './clap.mjs?v=count-down-v3';
 
 const element = id => document.getElementById(id);
 const panel = element('operator');
@@ -10,19 +10,21 @@ const theatre = element('theatre');
 const key = 'yagwanggwi-exhibit-v1';
 const slider = {
   sensitivity:[.15,.95,.55], interval:[150,850,DEFAULT_CLAP_INTERVAL],
-  master:[0,1,.73], voice:[0,1,.85], fx:[0,1,.57], room:[0,1,.32],
+  master:[0,1,.73], voice:[0,1,.85], reaction:[0,1,.71], fx:[0,1,.57], room:[0,1,.32],
 };
 const booleans = {muted:false,safe:false,hideCursor:true};
 const labels = {
-  [STATES.IDLE]:'대기', [STATES.COUNTING]:'숫자 세기', [STATES.INTERRUPTED]:'방해받음',
-  [STATES.AGITATED]:'짜증 누적', [STATES.LUNGE]:'야광귀 등장', [STATES.REVEAL]:'클라이맥스',
-  [STATES.QUIET]:'정적', [STATES.RESET]:'진정 중',
+  [STATES.COUNTING]:'숫자 세기', [STATES.INTERRUPTED]:'박수로 끊김',
+  [STATES.ANNOYED]:'짜증 · 일시정지', [STATES.RESUMING]:'다시 세기 직전',
+  [STATES.BANISHED]:'퇴치 성공', [STATES.RECOVERING]:'사라진 뒤 대기', [STATES.RESET]:'초기화 중',
 };
+const timeLabel = new Intl.DateTimeFormat('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+const asSeconds = (value, digits = 1) => (value / 1000).toFixed(digits) + '초';
 let active = false, starting = false, disposed = false, preferredMic = true;
 let wakeLock, locking = false, micPending = false, nextReconnect = 0, connectedOnce = false;
 let error = '', fps = 0, frames = 0, clock = 0, drawAt = 0, sampleAt = 0, low = false, lowSince = 0;
 let settings = readSettings();
-const scene = new Scene(element('picture'), element('frame'), element('approach-film'), message => announce(message));
+const scene = new Scene(element('picture'), element('frame'), message => announce(message));
 const sound = new Sound(() => report());
 const microphone = new Microphone(() => clap(), () => report());
 const score = new Score((...event) => sound.event(...event));
@@ -32,8 +34,7 @@ microphone.configure(settings);
 function readSettings() {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(key)) || {}; } catch {}
-  const oldPreset = !saved.reactionVersion && saved.first === 2 && saved.many === 4 && saved.final === 7;
-  const current = {...booleans,...thresholds(oldPreset ? undefined : saved),device:typeof saved.device === 'string' ? saved.device.slice(0,512) : ''};
+  const current = {...booleans,...thresholds(saved),device:typeof saved.device === 'string' ? saved.device.slice(0,512) : ''};
   for (const [name,[min,max,start]] of Object.entries(slider)) {
     current[name] = Number.isFinite(saved[name]) ? Math.max(min,Math.min(max,saved[name])) : start;
   }
@@ -43,7 +44,7 @@ function readSettings() {
 }
 
 function saveSettings() {
-  try { localStorage.setItem(key,JSON.stringify({...settings,reactionVersion:1,doubleClapVersion:1})); } catch {}
+  try { localStorage.setItem(key,JSON.stringify({...settings,doubleClapVersion:1})); } catch {}
 }
 
 function applySettings() {
@@ -58,15 +59,21 @@ function applySettings() {
 function report(now = performance.now()) {
   const view = score.view(now);
   theatre.dataset.state = active ? view.state : 'PREVIEW';
+  theatre.dataset.eyes = String(active ? view.eyes : 0);
+  theatre.dataset.count = String(active ? view.count : 0);
   if (!panel.open) return;
   element('state').textContent = active ? labels[view.state] : '시작 전';
   element('count').textContent = view.count || '—';
-  element('strikes').textContent = view.strikes;
-  element('eyes').textContent = view.eyes + '단계 · ' + scene.visibleEyes + '개';
+  element('eyes').textContent = view.eyes + '개';
+  element('valid-claps').textContent = view.valid + '회 · 전체 ' + view.validTotal + '회';
+  element('appearances').textContent = view.appearances + '회 · 동시 최대 ' + view.peak + '개';
+  const last = Math.max(score.lastClap, microphone.lastDetected);
+  element('last-clap').textContent = Number.isFinite(last) ? timeLabel.format(performance.timeOrigin + last) : '—';
   element('mic-status').textContent = microphone.status;
   element('level').value = Math.min(1,Math.sqrt(microphone.level)*1.62);
   element('mic-readings').textContent = '마이크 박수 ' + microphone.count + '회 · 소음 기준 ' +
-    (microphone.floor ? Math.round(20*Math.log10(microphone.floor)) + ' dBFS' : '—');
+    (microphone.floor ? Math.round(20*Math.log10(microphone.floor)) + ' dBFS' : '—') +
+    ' · 연출 입력 ' + view.total + '회';
   element('voice-status').textContent = sound.voiceStatus();
   element('perf').textContent = (fps ? fps+' FPS · ' : '') +
     (settings.safe ? '안전 모드' : low ? '자동 저부하' : '전시 품질') +
@@ -199,7 +206,7 @@ function loop(now) {
     fps = Math.round(frames*1000/(now-clock));
     if (!settings.safe) {
       if (!low && fps < 41) { low = true; lowSince = now; }
-      if (low && now-lowSince > 10000 && fps >= 29 && scene.visibleEyes < 3 && score.state === STATES.IDLE) low = false;
+      if (low && now-lowSince > 10000 && fps >= 29 && scene.visibleEyes < 3) low = false;
     }
     clock = now;
     frames = 0;
@@ -222,12 +229,17 @@ for (const name of Object.keys(booleans)) {
   checkbox.checked = settings[name];
   checkbox.onchange = () => { settings[name] = checkbox.checked; applySettings(); };
 }
-for (const name of ['first','many','final']) {
-  const input = element(name);
-  input.value = settings[name];
-  input.onchange = () => {
-    settings = {...settings,...thresholds({...settings,[name]:input.value})};
-    for (const id of ['first','many','final']) element(id).value = settings[id];
+for (const name of Object.keys(rules)) {
+  const input = element(name), output = element(name + '-value');
+  const display = () => {
+    input.value = settings[name];
+    output.value = name.endsWith('Ms') ? asSeconds(settings[name], name === 'idleResetMs' ? 0 : 1) :
+      settings[name] + (name === 'minClaps' || name === 'minAppearances' ? '회' : '개');
+  };
+  display();
+  input.oninput = () => {
+    settings[name] = thresholds({ ...settings, [name]: input.value })[name];
+    display();
     applySettings();
   };
 }
@@ -247,16 +259,12 @@ element('calibrate').onclick = () => {
 element('keyboard').onclick = () => {
   preferredMic = false;
   microphone.stop();
+  operate(() => report());
 };
 element('clap-test').onclick = () => operate(clap);
-element('reveal').onclick = () => operate(() => { score.reveal(performance.now()); report(); });
-element('quiet').onclick = () => operate(() => { score.quiet(performance.now()); report(); });
-element('reset').onclick = () => {
-  if (!active) return;
-  score.reset(performance.now());
-  sound.event('reset');
-  report();
-};
+element('count-test').onclick = () => operate(() => { score.countOnce(performance.now()); report(); });
+element('banish-test').onclick = () => operate(() => { score.banish(performance.now()); report(); });
+element('reset').onclick = () => operate(() => { score.reset(performance.now()); report(); });
 element('fullscreen').onclick = () => fullScreen();
 element('resume').onclick = () => openAudio();
 panel.addEventListener('close',() => theatre.classList.toggle('cursorless',active && settings.hideCursor));
@@ -278,7 +286,7 @@ document.addEventListener('visibilitychange',() => {
     void keepAwake();
     drawAt = clock = frames = 0;
     score.reset(performance.now());
-    sound.ctx?.resume().then(()=>sound.event('reset')).catch(()=>announce('운영실에서 오디오를 다시 켜세요.'));
+    sound.ctx?.resume().catch(()=>announce('운영실에서 오디오를 다시 켜세요.'));
   }
 });
 window.addEventListener('pagehide',() => { disposed = true; wakeLock?.release().catch(()=>{}); microphone.stop(); sound.dispose(); }, {once:true});
@@ -287,4 +295,5 @@ scene.ready.then(ok => {
   element('start').disabled = false;
   if (!ok) announce('시각 소스를 읽지 못했습니다. 오디오와 박수는 운영실에서 확인할 수 있습니다.');
 });
+if (new URLSearchParams(location.search).has('demo')) togglePanel();
 requestAnimationFrame(loop);

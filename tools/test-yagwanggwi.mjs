@@ -1,109 +1,136 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { Score, STATES, NUMBERS, thresholds, IDLE_RESET_MS } from '../site/works/yagwanggwi/score.mjs';
-import { ClapDetector, DEFAULT_CLAP_INTERVAL, DOUBLE_CLAP_WINDOW } from '../site/works/yagwanggwi/clap.mjs';
+import { Score, STATES, NUMBERS, REACTIONS, COUNT_GRACE_MS, thresholds } from '../site/works/yagwanggwi/score.mjs';
+import { ClapDetector, DEFAULT_CLAP_INTERVAL } from '../site/works/yagwanggwi/clap.mjs';
 import { Microphone } from '../site/works/yagwanggwi/microphone.mjs';
 
-const events = [];
-const score = new Score((...event) => events.push(event),()=>.4);
-for (const time of [950,9000,120000]) score.step(time);
-assert.equal(score.state,STATES.IDLE);
-assert.equal(events.length,0,'quiet standby does not begin by itself');
-let time = 120100;
-assert.equal(score.interrupt(time),true);
-assert.equal(score.state,STATES.INTERRUPTED);
-assert.equal(score.view(time).eyes,1);
-assert.equal(score.view(time).hitAge,0);
-assert.deepEqual(events.at(-1),['interruption',1,1]);
-assert.equal(score.interrupt(time+100),false);
-score.step(score.next);
-assert.deepEqual(events.at(-1),['count',1,1]);
-for (let strike=2;strike<=5;strike++) {
-  time += 520;
-  assert.equal(score.interrupt(time),true);
-  assert.equal(score.view(time).eyes,strike===5 ? 3 : strike>=3 ? 2 : 1);
+const make = () => {
+  const events = [];
+  const score = new Score((...event) => events.push(event));
+  score.reset(100);
+  return { score, events };
+};
+function nextCount(score) {
+  const time = score.next + COUNT_GRACE_MS;
+  score.step(time);
+  return time;
 }
-assert.equal(score.state,STATES.REVEAL);
-assert.equal(score.interrupt(time+700),false);
-score.step(time+2745);
-score.step(time+3100);
-assert.equal(events.filter(([kind])=>kind==='last-line').length,1);
-score.step(score.next);
-assert.equal(score.state,STATES.RESET);
-assert.equal(score.view(score.entered).returnFrom,STATES.REVEAL);
-score.step(score.next);
-assert.equal(score.state,STATES.IDLE);
-for (let variant=0;variant<6;variant++) {
-  time=score.entered+100;
-  assert.equal(score.interrupt(time),true);
-  score.step(score.next);
-  score.step(score.next);
-  score.step(score.next);
-  assert.equal(score.state,STATES.LUNGE,'one clap finishes the scene');
-  assert.equal(score.view(score.entered).variant,variant%3);
-  score.step(score.next);
-  assert.equal(score.state,STATES.RESET);
-  score.step(score.next);
-  assert.equal(score.state,STATES.IDLE);
-}
-time=score.entered+100;
-score.interrupt(time);
-score.step(time+IDLE_RESET_MS+20);
-assert.equal(score.state,STATES.RESET,'unfinished scene expires after inactivity');
-score.step(score.next);
-assert.equal(score.state,STATES.IDLE);
-assert.deepEqual(thresholds({first:8,many:2,final:3}),{first:8,many:9,final:10});
 
-const doubleEvents = [];
-const double = new Score(type=>doubleEvents.push(type));
-assert.ok(double.interrupt(1000));
-assert.equal(double.interrupt(1000+DEFAULT_CLAP_INTERVAL-1),false,'a near echo does not trigger the second clap');
-assert.ok(double.interrupt(1000+DOUBLE_CLAP_WINDOW));
-assert.equal(double.state,STATES.LUNGE);
-assert.deepEqual(doubleEvents,['interruption','lunge']);
-assert.equal(double.interrupt(1700),false,'the apparition plays only once');
+const { score, events } = make();
+assert.equal(score.view(100).eyes, 0);
+score.step(score.next);
+assert.equal(score.view(score.next).count, 0, 'scheduled count allows in-flight microphone input to win');
+const first = nextCount(score);
+assert.equal(score.view(first).eyes, 1);
+assert.deepEqual(events.at(-1), ['count', 1, 1]);
+const second = nextCount(score);
+assert.equal(score.view(second).eyes, 2);
+const hit = score.next + 30;
+score.step(hit);
+assert.equal(score.view(hit).eyes, 2);
+assert.equal(score.interrupt(hit), true);
+assert.equal(score.state, STATES.INTERRUPTED);
+assert.equal(score.view(hit).eyes, 1);
+assert.deepEqual(events.at(-1), ['interruption', 'startled']);
+assert.equal(score.interrupt(hit + DEFAULT_CLAP_INTERVAL - 1), false);
+score.step(score.next);
+assert.equal(score.state, STATES.ANNOYED);
+score.step(hit + 760);
+assert.deepEqual(events.at(-1), ['mutter']);
+score.step(score.next);
+assert.equal(score.state, STATES.RESUMING);
+assert.equal(nextCount(score), hit + score.settings.resumeMs);
+assert.equal(score.eyes, 2);
+assert.equal(score.view(hit+2200).appearances, 3);
+
+const { score: double, events: doubleEvents } = make();
+nextCount(double);
+nextCount(double);
+let time = nextCount(double) + 20;
+assert.ok(double.interrupt(time));
+assert.ok(double.interrupt(time += 230));
+assert.equal(double.eyes, 1);
+assert.equal(double.state, STATES.INTERRUPTED);
+assert.deepEqual(doubleEvents.slice(-2), [['interruption','startled'],['interruption','stop']]);
+assert.ok(double.interrupt(time += 230));
+assert.equal(double.state, STATES.BANISHED);
+assert.equal(double.eyes, 0);
+assert.equal(double.interrupt(time+650),false);
+double.step(time+700);
+double.step(time+900);
+assert.equal(doubleEvents.filter(([type]) => type==='farewell').length,1);
 double.step(double.next);
-assert.equal(double.view(double.entered).returnFrom,STATES.LUNGE);
+assert.equal(double.state, STATES.RECOVERING);
 double.step(double.next);
-assert.equal(double.state,STATES.IDLE);
-assert.ok(double.interrupt(double.entered+100));
-assert.equal(double.state,STATES.INTERRUPTED,'the next visitor starts with one eye again');
+assert.equal(double.state, STATES.RESET);
+double.step(double.next);
+assert.equal(double.state, STATES.COUNTING);
+assert.equal(double.peak,0);
+assert.equal(double.valid,0);
+assert.equal(double.validTotal,3);
+nextCount(double);
+assert.equal(double.eyes,1);
+
+const { score: one } = make();
+one.configure({maxEyes:3,closeEyes:4,minClaps:1});
+const attempt = nextCount(one) + 20;
+assert.ok(one.interrupt(attempt));
+assert.equal(one.eyes,0);
+assert.equal(one.state,STATES.INTERRUPTED);
+assert.ok(one.interrupt(attempt+240));
+assert.equal(one.valid,1,'an empty clap is not valid toward banishment');
+assert.equal(one.state,STATES.INTERRUPTED);
+assert.equal(thresholds({minClaps:1}).minClaps,2);
+
+const { score: cap, events: capEvents } = make();
+cap.configure({maxEyes:4});
+for (let i=0;i<35;i++) nextCount(cap);
+assert.equal(cap.eyes,4);
+assert.equal(cap.appearances,4);
+assert.equal(capEvents.filter(([type])=>type==='count').length,35);
+assert.ok(cap.count <=4);
+
+const { score: abandoned } = make();
+const partial = nextCount(abandoned) + 25;
+abandoned.interrupt(partial);
+abandoned.step(abandoned.next);
+abandoned.step(abandoned.next);
+nextCount(abandoned);
+abandoned.step(partial+abandoned.settings.idleResetMs);
+assert.equal(abandoned.state,STATES.RESET);
+abandoned.step(abandoned.next);
+assert.equal(abandoned.state,STATES.COUNTING);
+assert.equal(abandoned.valid,0);
 
 const meter = [];
-const sampleRate = 48000;
-const micEvents = [];
-const micScore = new Score(type=>micEvents.push(type));
-const detector = new ClapDetector(sampleRate, report => {
-  if (!report.clap) return;
-  const seconds = detector.samples/sampleRate;
-  meter.push(seconds);
-  micScore.interrupt(seconds*1000);
+const rate = 48000;
+const detector = new ClapDetector(rate, report => {
+  if (report.clap) meter.push(detector.samples/rate);
 });
 let rng=121;
-const short = [1.43, 1.66, 1.79, 2.57];
-const signal = new Float32Array(sampleRate*5);
+const bursts = [1.43, 1.66, 1.79, 2.57];
+const signal = new Float32Array(rate*5);
 for (let i=0;i<signal.length;i++) {
-  const t=i/sampleRate;
+  const t=i/rate;
   rng=(Math.imul(rng,1664525)+1013904223)>>>0;
   const noise=rng/2147483648-1;
-  const speech = t>3 ? Math.min(1,(t-3)*6) * (.079*Math.sin(t*2*Math.PI*172)+.023*Math.sin(t*2*Math.PI*490)) : 0;
-  const music = .012*Math.sin(t*2*Math.PI*86)*(.5+.5*Math.sin(t*11));
-  let clap = 0;
-  for (const onset of short) {
-    const age = t-onset;
-    if (age>=0 && age<.038) clap += noise*.66*Math.exp(-age*93)*Math.min(1,age*1100);
+  const speech=t>3?Math.min(1,(t-3)*6)*(.079*Math.sin(t*2*Math.PI*172)+.023*Math.sin(t*2*Math.PI*490)):0;
+  const music=.012*Math.sin(t*2*Math.PI*86)*(.5+.5*Math.sin(t*11));
+  let clap=0;
+  for (const onset of bursts) {
+    const age=t-onset;
+    if (age>=0 && age<.038) clap+=noise*.66*Math.exp(-age*93)*Math.min(1,age*1100);
   }
-  signal[i] = noise*.004+music+speech+clap;
+  signal[i]=noise*.004+music+speech+clap;
 }
 for (let i=0;i<signal.length;i+=128) detector.push(signal.subarray(i,i+128));
-assert.equal(meter.length,3,'three distinct transients, with the close duplicate rejected');
-assert.deepEqual(micEvents,['interruption','lunge'],'the first two detected claps trigger the apparition once');
-for (const [event,hit] of [short[0],short[1],short[3]].entries()) {
-  assert.ok(meter[event]-hit<.056 && meter[event]>=hit,'clap acknowledged promptly');
+assert.equal(meter.length,3);
+for (const [i,onset] of [bursts[0],bursts[1],bursts[3]].entries()) {
+  assert.ok(meter[i]>=onset && meter[i]-onset<.056,'qualified clap is reported within the count arbitration window');
 }
 detector.calibrate();
-detector.push(signal.subarray(sampleRate*1.4,sampleRate*2.52));
-assert.equal(meter.length,3,'recalibration ignores incoming test hits');
+detector.push(signal.subarray(rate*1.4,rate*2.52));
+assert.equal(meter.length,3,'noise calibration masks impulses');
 
 Object.defineProperty(globalThis,'navigator',{configurable:true,value:{mediaDevices:{
   async getUserMedia(constraints) {
@@ -112,39 +139,35 @@ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{mediaDevi
     throw new DOMException('no microphone','NotFoundError');
   },
 }}});
-globalThis.window = {isSecureContext:true};
-const absentMic = new Microphone(()=>assert.fail('no phantom clap'),()=>{});
+globalThis.window={isSecureContext:true};
+const absentMic=new Microphone(()=>assert.fail('No phantom clap'),()=>{});
 assert.equal(await absentMic.start({audioWorklet:{}},''),false);
-assert.match(absentMic.status,/마이크 장치를 찾을 수 없습니다/);
-assert.match(absentMic.status,/Space/);
-assert.equal(absentMic.level,0);
+assert.match(absentMic.status,/마이크 장치를 찾을 수 없습니다.*Space/);
 
-let cycles=0;
-const longRun = new Score(type => { if (type==='reset') cycles++; },()=>.51);
-for (let t=0;t<=3*60*60*1000;t+=60) {
-  const period = t%120000;
-  if (period>=54000 && period<=58800 && period%600===0) longRun.interrupt(t);
+let endings=0;
+const longRun=new Score(type=>{ if (type==='banished') endings++; });
+for (let t=0;t<=3*60*60*1000;t+=50) {
+  if (t%30000 >= 20000 && t%30000 <= 23200 && t%200===0) longRun.interrupt(t);
   longRun.step(t);
-  assert.ok(longRun.interruptions.length<=longRun.settings.final);
+  assert.ok(longRun.eyes>=0 && longRun.eyes<=longRun.settings.maxEyes);
 }
-assert.ok(cycles>=90,'independent scenes reset repeatedly throughout the virtual shift');
+assert.ok(endings>=300,'three virtual hours repeatedly banish and recover');
+
 const asset = name => new URL('../site/works/yagwanggwi/assets/'+name,import.meta.url);
-const eyes=JSON.parse(await readFile(asset('weave-eyes.json'),'utf8'));
-assert.equal(eyes.length,35);
-assert.ok(eyes.every(([x,y,w,h])=>x>=645 && y>=249 && x+w<=1015 && y+h<=625));
-const mask=await readFile(asset('weave-apertures.png'));
-assert.deepEqual([mask.readUInt32BE(16),mask.readUInt32BE(20)],[1672,941]);
-const ghost=await readFile(asset('yagwanggwi-lunge.png'));
-assert.equal(ghost.toString('ascii',12,16),'IHDR');
-assert.equal(ghost[25],6,'the Yagwanggwi layer has an alpha channel');
+const coordinates = JSON.parse(await readFile(asset('weave-eyes.json'),'utf8'));
+assert.ok(coordinates.length >= thresholds({maxEyes:99}).maxEyes);
+const manifest=JSON.parse(await readFile(asset('voice/manifest.json'),'utf8'));
+assert.equal(manifest.count.length,NUMBERS.length);
+assert.equal(manifest.reveal,'last-line.wav','retained legacy audio');
+const responses = [...REACTIONS.map(([slot])=>manifest.reactions[slot]),manifest.reactions.wait,manifest.banished];
+for (const file of [...manifest.count,...responses,manifest.reveal]) {
+  const wave=await readFile(asset('voice/'+file));
+  assert.ok(wave.length>2400 && wave.toString('ascii',0,4)==='RIFF');
+}
 const clip=await readFile(asset('yagwanggwi-approach.mp4'));
 assert.equal(clip.toString('ascii',4,8),'ftyp');
-assert.ok(clip.includes('avc1') && clip.includes('mp4a'),'the lunge clip contains H.264 video and AAC audio');
-const voice=JSON.parse(await readFile(asset('voice/manifest.json'),'utf8'));
-assert.equal(voice.count.length,NUMBERS.length);
-assert.equal(voice.reveal,'last-line.wav');
-for (const file of [...voice.count,voice.reveal].filter(Boolean)) {
-  const wave=await readFile(asset('voice/'+file));
-  assert.ok(wave.length>2400 && wave.toString('ascii',0,4)==='RIFF','locally bundled WAV '+file);
+for (const name of ['index.html','app.mjs','score.mjs','scene.mjs','sound.mjs','style.css']) {
+  const source=await readFile(new URL('../site/works/yagwanggwi/'+name,import.meta.url),'utf8');
+  assert.doesNotMatch(source,/LUNGE|yagwanggwi-approach\.mp4|drawLunge|approach-film/i);
 }
-console.log('PASS one-clap start, three lunge variants, inactivity recovery, five-clap climax, debounce, '+meter.length+' PCM claps (≤56 ms), calibration, 3-hour virtual run ('+cycles+' resets), '+eyes.length+' weave positions, '+voice.count.length+' count WAVs.');
+console.log('PASS automatic count, one eye per count, same-frame clap priority, one-eye closure, resume, banishment thresholds, recovery, 3 PCM claps, three virtual hours, 18 live WAVs and preserved old video.');
