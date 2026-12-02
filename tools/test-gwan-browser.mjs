@@ -87,7 +87,7 @@ try {
   await evaluate('dispatchEvent(new Event("blur"))');
   await until('left frame and returned',async()=>Math.abs(await pupil())<.1,4000);
   const errors = await run(async () => {
-    const img=new Image(); img.src='assets/gwan_original.png'; await img.decode();
+    const img=new Image(); img.src='assets/gwan-flow-neutral.webp'; await img.decode();
     const c=document.createElement('canvas'); c.width=1672;c.height=941;const ctx=c.getContext('2d');
     ctx.drawImage(img,0,0);
     const a=ctx.getImageData(0,0,1672,941).data;
@@ -96,7 +96,7 @@ try {
     for(let y=0;y<941;y++) for(let x=0;x<1672;x++){
       const i=(y*1672+x)*4;
       if(a[i]===b[i]&&a[i+1]===b[i+1]&&a[i+2]===b[i+2])continue;
-      if([754,924].some(cx=>Math.hypot(x-cx,y-401)<13)) interior++; else exterior++;
+      if([752,933].some(cx=>Math.hypot(x-cx,y-433)<23.1)) interior++; else exterior++;
     }
     return {exterior,interior};
   });

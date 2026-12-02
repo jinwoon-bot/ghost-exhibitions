@@ -40,11 +40,17 @@ function findCandidates(bitmap, input) {
   if (light.gamma < .995) ctx.putImageData(pixels, 0, 0);
   const faces = (detector.detectForVideo(canvas, input.sourceMs).detections || []).map(detection => {
     const box = detection.boundingBox;
+    const eyes = detection.keypoints?.slice(0, 2).sort((a,b) => a.x - b.x) ?? [];
+    const dx = eyes.length === 2 ? (eyes[1].x - eyes[0].x) * width : 0;
+    const dy = eyes.length === 2 ? (eyes[1].y - eyes[0].y) * height : 0;
+    const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+    const confidence = detection.categories?.[0]?.score || 0;
+    const roll = dx > Math.max(8, box.width * .22) && Math.abs(angle) <= 35 && confidence >= .66 ? angle : null;
     return {
       x: (box.originX + box.width / 2) / width,
       y: (box.originY + box.height / 2) / height,
       w: box.width / width, h: box.height / height,
-      score: detection.categories?.[0]?.score || 0, kind: "face",
+      score: confidence, kind: "face", roll,
     };
   });
   const usable = faces.some(face => {
