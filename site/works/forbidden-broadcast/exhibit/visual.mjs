@@ -1,4 +1,4 @@
-import { clamp } from './episode.mjs?v=signal-cut';
+import { clamp } from './episode.mjs?v=broadcast-reboot';
 
 export function loadImage(source) {
   const image = new Image();
@@ -103,14 +103,15 @@ export class SignalPicture {
     this.tick = 0;
   }
 
-  draw(now, intensity, reveal, reduced, burst = 0, phase = 'normal') {
+  draw(now, intensity, reveal, reduced, burst = 0, phase = 'normal', noiseStrength = 1) {
     if (now - this.tick < (reduced ? 230 : burst > .04 ? 39 : 88)) return;
     this.tick = now;
     const { width, height, ctx, pixels } = this;
-    const amount = (phase === 'normal' ? 8 : 15) + intensity * (reduced ? 7 : 14) +
-      burst * (reduced ? 23 : 88);
+    const normal = ['normal', 'lead', 'cooldown'].includes(phase);
+    const amount = ((normal ? 4 : phase === 'cut' ? 0 : 13) +
+      intensity * (reduced ? 7 : 13) + burst * (reduced ? 18 : 73)) * noiseStrength;
     for (let y = 0; y < height; y++) {
-      const tracking = y > height * .89 && !reduced;
+      const tracking = !normal && phase !== 'cut' && y > height * .89 && !reduced;
       const bias = Math.random() - .5;
       for (let x = 0; x < width; x++) {
         const i = (y * width + x) * 4;
@@ -118,24 +119,24 @@ export class SignalPicture {
         const shade = noise + bias * .64;
         const luma = shade > 0 ? 206 : 14;
         pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = luma;
-        pixels.data[i + 3] = Math.abs(shade) * (amount + (tracking ? 22 + burst * 35 : 0));
+        pixels.data[i + 3] = Math.abs(shade) * (amount + (tracking ? (11 + burst * 31) * noiseStrength : 0));
       }
     }
     ctx.putImageData(pixels, 0, 0);
-    if (burst > .015 && !reduced) {
+    if (burst * noiseStrength > .015 && !reduced) {
       const bands = [height * .32, height * .69, height * .91];
       for (const [i, base] of bands.entries()) {
         const y = Math.floor(base + (Math.random() - .5) * 7);
         const bandHeight = 3 + i * 2;
-        ctx.fillStyle = 'rgba(12,15,14,' + (burst * .46) + ')';
+        ctx.fillStyle = 'rgba(12,15,14,' + (burst * noiseStrength * .46) + ')';
         ctx.fillRect(0, y, width, bandHeight);
-        ctx.fillStyle = 'rgba(179,187,176,' + (burst * .48) + ')';
+        ctx.fillStyle = 'rgba(179,187,176,' + (burst * noiseStrength * .48) + ')';
         for (let x = 0; x < width; x += 9 + Math.random() * 29) {
           ctx.fillRect(x, y + Math.random() * bandHeight, 8 + Math.random() * 19, 1);
         }
       }
     }
-    if (intensity > .29 && !reduced) {
+    if (intensity * noiseStrength > .29 && !reduced) {
       const row = (now / (30 - intensity * 11)) % height;
       const gradient = ctx.createLinearGradient(0, row, 0, row + 13);
       gradient.addColorStop(0, '#a1ac9900');

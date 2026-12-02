@@ -8,13 +8,21 @@ export function smooth(lo, hi, n) {
 }
 
 export const COPY = [
-  { start: .35, step: .062, text: '접수 번호  04–017' },
-  { start: 1.58, step: .057, text: '마지막 목격  방금 전' },
-  { start: 3.0, step: .064, text: '확인 상태  응답 대기 중' },
-  { start: 4.72, step: .084, text: '본인은 아직 실종 사실을 모릅니다.' },
+  { at: .04, span: .12, text: '접수 번호  04–017' },
+  { at: .20, span: .12, text: '마지막 목격  방금 전' },
+  { at: .36, span: .12, text: '실종 장소  현재 전시장' },
+  { at: .51, span: .12, text: '확인 상태  소재 불명' },
+  { at: .69, span: .23, text: '본인은 아직 실종 사실을 모릅니다.' },
 ];
-export const READ_TIME = COPY.at(-1).start + Array.from(COPY.at(-1).text).length * COPY.at(-1).step + .78;
-export const FINALE = { ident: 1.65, corridor: 2.30, silence: .54, rush: .82, blackout: .58, cooldown: 1.15 };
+
+export const timing = {
+  lead: { value: 5, min: 2, max: 12 },
+  ident: { value: 4, min: 3.7, max: 9 },
+  notice: { value: 6, min: 4.5, max: 12 },
+  reveal: { value: 5, min: 3, max: 10 },
+};
+export const FINALE = { intrusion: 2, rush: 1, blackout: .82, cooldown: 1.18, silence: .22 };
+export const PHOTO_DELAY = 1;
 
 export class Proximity {
   constructor() {
@@ -22,26 +30,23 @@ export class Proximity {
     this.raw = 0;
     this.lastSeen = -Infinity;
     this.lastAnalysis = -Infinity;
-    this.lastKind = '';
   }
 
   feed(now, sample) {
     this.lastAnalysis = now;
     if (sample) {
       this.raw = sample.score;
-      this.lastKind = sample.kind;
       this.lastSeen = now;
     }
   }
 
   present(now) {
-    // A delayed analysis and a confirmed empty frame have different grace periods.
+    // Keep a larger margin when analysis pauses than when frames confirm an empty room.
     return now - this.lastSeen < (now - this.lastAnalysis > 420 ? 1500 : 640);
   }
 
   update(now, dt, far, near, override = null) {
-    let target = this.present(now) ? clamp((this.raw - far) / (near - far)) : 0;
-    if (override !== null) target = override;
+    const target = override ?? (this.present(now) ? clamp((this.raw - far) / (near - far)) : 0);
     this.filtered = approach(this.filtered, target, dt, target > this.filtered ? .20 : .47);
     if (this.filtered < .002) this.filtered = 0;
     return this.filtered;
@@ -54,48 +59,45 @@ export class Episode {
   reset(armed = true) {
     this.phase = 'normal';
     this.age = 0;
-    this.dossierTime = 0;
     this.leaveTime = 0;
+    this.armTime = 0;
     this.armed = armed;
-    this.alpha = { ident: 0, notice: 0, reveal: 0, interrupt: 0 };
+    this.durations = {};
   }
 
-  enter(phase) {
-    this.phase = phase;
-    this.age = 0;
-  }
-
-  update(dt, p, present) {
+  update(dt, intensity, present, settings = {}, manual = false, observed = true) {
     this.age += dt;
-    this.leaveTime = present ? 0 : this.leaveTime + dt;
-    if (this.phase === 'normal' && this.leaveTime >= .35) this.armed = true;
-    if (!['normal', 'leaving'].includes(this.phase) && this.leaveTime >= .36) {
-      this.enter('leaving');
-    } else if (this.phase === 'normal' && this.armed && present) {
-      this.armed = false;
-      this.enter('ident');
-    } else if (this.phase === 'ident' && present && this.age >= FINALE.ident) {
-      this.enter('notice');
-      this.alpha.notice = 1;
-    } else if (this.phase === 'notice' && present) {
-      this.dossierTime += dt * (.96 + p * .11);
-      if (this.dossierTime >= READ_TIME) this.enter('reveal');
-    } else if (this.phase === 'reveal' && present && this.age >= FINALE.corridor) {
-      this.enter('scare');
-    } else if (this.phase === 'scare' && this.age >= FINALE.rush) {
-      this.enter('cut');
-    } else if (this.phase === 'cut' && this.age >= FINALE.blackout) {
-      this.enter('cooldown');
-    } else if (this.phase === 'cooldown' && this.age >= FINALE.cooldown) {
+    const threshold = settings.sensitivity ?? .34;
+    if (this.phase === 'normal') {
+      const clear = observed && (!present || intensity < Math.min(.15, threshold * .5));
+      this.leaveTime = clear ? this.leaveTime + dt : 0;
+      if (this.leaveTime >= 1) this.armed = true;
+      this.armTime = this.armed && observed && present && intensity >= threshold ? this.armTime + dt : 0;
+      if (manual || this.armTime >= .18) this.begin(settings);
+      return;
+    }
+
+    const next = {
+      lead: 'intrusion', intrusion: 'ident', ident: 'notice', notice: 'reveal',
+      reveal: this.durations.scare ? 'scare' : 'cut', scare: 'cut', cut: 'cooldown',
+    };
+    if (this.age < this.durations[this.phase]) return;
+    if (this.phase === 'cooldown') {
+      this.reset(false);
       return 'cycle-complete';
     }
-    const notice = this.phase === 'notice' ? 1 : 0;
-    const reveal = this.phase === 'reveal' ? 1 : 0;
-    this.alpha.notice = approach(this.alpha.notice, notice, dt, notice ? .045 : .25);
-    this.alpha.reveal = approach(this.alpha.reveal, reveal, dt, reveal ? .065 : .36);
-    this.alpha.ident = this.phase === 'ident' ? 1 : 0;
-    this.alpha.interrupt = this.phase === 'scare' || this.phase === 'cut' ? 1 : 0;
+    this.age = Math.min(.04, this.age - this.durations[this.phase]);
+    this.phase = next[this.phase];
+  }
 
-    return this.phase === 'leaving' && Math.max(...Object.values(this.alpha)) < .025 ? 'departure' : null;
+  begin(settings) {
+    this.armed = false;
+    this.age = 0;
+    this.phase = 'lead';
+    const durations = Object.fromEntries(Object.entries(timing).map(([name, rule]) => [name, settings[name] ?? rule.value]));
+    this.durations = {
+      ...durations, intrusion: FINALE.intrusion,
+      scare: settings.finalScare === false ? 0 : FINALE.rush, cut: FINALE.blackout, cooldown: FINALE.cooldown,
+    };
   }
 }
