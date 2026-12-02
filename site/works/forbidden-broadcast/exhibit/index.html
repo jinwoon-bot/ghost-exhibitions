@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>금지된 방송 · 실종 접수</title>
-  <link rel="stylesheet" href="style.css?v=floor-rehearsal">
+  <link rel="stylesheet" href="style.css?v=broadcast-reboot">
 </head>
 <body>
   <main id="screen" aria-label="동명 지역방송 화면">
@@ -19,9 +19,9 @@
       <div class="ident-wash"></div>
       <div class="station"><b>동명</b><span>지역방송</span></div>
       <div class="ident-content">
-        <div class="ident-emblem" aria-hidden="true"><i></i><b></b><span></span></div>
+        <div class="ident-seal" aria-hidden="true">記錄</div>
         <h2>동명 실종기록센터</h2>
-        <p>실종 기록 안내방송</p>
+        <p>실종자 긴급 기록 송출</p>
       </div>
       <p class="ident-footer">전시용 창작 방송</p>
     </section>
@@ -33,31 +33,31 @@
       <div class="record">
         <figure class="portrait-frame">
           <canvas id="portrait" width="360" height="450"></canvas>
-          <span class="pending-photo">사진 수신 중</span>
-          <figcaption>접수 사진</figcaption>
+          <span id="photo-status" class="pending-photo">사진 수신 중</span>
+          <figcaption id="photo-label">접수 사진</figcaption>
         </figure>
         <div class="record-text">
           <p id="line-0"></p>
           <p id="line-1"></p>
           <p id="line-2"></p>
+          <p id="line-3"></p>
           <p id="small-line" class="small-line"></p>
         </div>
       </div>
       <p class="notice-footer">지역 실종안내 자료 · 전시용 재구성</p>
     </section>
     <section id="final-shot" class="layer scene" aria-label="야간 복도" aria-hidden="true">
-      <div class="hall-frame">
-        <img class="feed" src="assets/hall-night.jpg" alt="">
+      <img class="feed hall-clean" src="assets/hall-clean.webp" alt="">
+      <div id="hall-shadow" aria-hidden="true"></div>
+      <div id="apparition" class="hall-frame">
+        <img class="feed" src="assets/hall-body.webp" alt="">
+        <img id="hall-head" class="feed" src="assets/hall-head.webp" alt="">
         <canvas id="paper" width="94" height="124"></canvas>
       </div>
-      <p class="last-sighting"><span>자료 화면 · 04–017</span>마지막 목격 장소</p>
+      <img id="hall-impact" class="feed" src="assets/hall-close.webp" alt="">
+      <p class="last-sighting"><span>CCTV 04</span>기록관 복도</p>
     </section>
-    <section id="shock-cut" class="layer scene" aria-label="방송 간섭과 암전" aria-hidden="true">
-      <div class="close-frame">
-        <img class="feed" src="assets/hall-close.webp" alt="">
-        <span class="tear" aria-hidden="true"></span>
-      </div>
-    </section>
+    <section id="shock-cut" class="layer scene" aria-label="신호 단절" aria-hidden="true"></section>
     <canvas id="signal" class="layer" width="240" height="180" aria-hidden="true"></canvas>
     <div class="crt layer" aria-hidden="true"></div>
     <p id="fault" hidden></p>
@@ -70,7 +70,7 @@
       <div class="buttons">
         <button id="sound-toggle">소리 켜기</button>
         <button id="fullscreen">전체화면</button>
-        <button id="manual">공지 한 번 송출</button>
+        <button id="manual">전체 연출 테스트</button>
         <button id="reset">정상 방송으로 복귀</button>
       </div>
       <section>
@@ -85,10 +85,11 @@
         <label><input id="low-light" type="checkbox" checked> 저조도 보정 및 사람 영역 보조 감지</label>
         <details><summary>웹캠 미리보기</summary><video id="input" muted playsinline></video></details>
         <output id="status" role="status">카메라 대기</output>
+        <label>감지 문턱값 <input id="sensitivity" type="range" min=".12" max=".82" step=".01"><output id="sensitivity-value"></output></label>
       </section>
       <section>
         <h3>거리 보정</h3>
-        <p class="hint">전시 위치에서 먼 점과 촬영할 가까운 점에 차례로 서서 기록하세요.</p>
+        <p class="hint">전시 위치에서 먼 점과 촬영할 가까운 점에 차례로 서서 기록하세요. 감지 문턱값을 낮추면 더 먼 거리에서 시작합니다.</p>
         <label>먼 점 <input id="far" type="range" min=".03" max=".48" step=".005"><output id="far-value"></output></label>
         <label>가까운 점 <input id="near" type="range" min=".055" max=".80" step=".005"><output id="near-value"></output></label>
         <div class="buttons"><button id="mark-far">현재 거리를 먼 점에 기록</button><button id="mark-near">현재 거리를 가까운 점에 기록</button></div>
@@ -98,16 +99,34 @@
         <output id="notice-timing"></output>
       </section>
       <section>
+        <h3>장면 연출</h3>
+        <label>정상 뉴스 유지 <input id="lead" type="range" min="2" max="12" step=".1"><output id="lead-value"></output></label>
+        <label>실종기록센터 <input id="ident" type="range" min="3.7" max="9" step=".1"><output id="ident-value"></output></label>
+        <label>실종자 기록 <input id="setting-notice" type="range" min="4.5" max="12" step=".1"><output id="notice-value"></output></label>
+        <label>복도 장면 <input id="reveal" type="range" min="3" max="10" step=".1"><output id="reveal-value"></output></label>
+        <label><input id="final-scare" type="checkbox"> 최종 돌진 사용</label>
+        <label>최종 공포 강도 <input id="scareStrength" type="range" min=".15" max="1" step=".01"><output id="scareStrength-value"></output></label>
+        <label>화면 노이즈 <input id="noise" type="range" min="0" max="1" step=".01"><output id="noise-value"></output></label>
+      </section>
+      <section>
+        <h3>음향</h3>
+        <p id="audio-status" role="status" class="hint">브라우저에서 재생하려면 소리 켜기를 눌러 주세요.</p>
+        <label>마스터 <input id="volume" type="range" min="0" max=".8" step=".01"><output id="volume-value"></output></label>
+        <label>음악 <input id="musicVolume" type="range" min="0" max="1" step=".01"><output id="musicVolume-value"></output></label>
+        <label>효과음 <input id="effectsVolume" type="range" min="0" max="1" step=".01"><output id="effectsVolume-value"></output></label>
+        <label>음성 <input id="voiceVolume" type="range" min="0" max="1" step=".01"><output id="voiceVolume-value"></output></label>
+        <button id="settings-reset">저장된 운영 설정 초기화</button>
+      </section>
+      <section>
         <h3>대체 사진과 데모</h3>
         <label>대체 사진 선택 <input id="fallback" type="file" accept="image/png,image/jpeg,image/webp"></label>
         <div class="buttons"><button id="restore-fallback">기본 인물로 복귀</button><button id="mouse-mode">마우스 데모</button></div>
         <p id="fallback-status" class="hint">기본 창작 인물 사진</p>
         <label>데모 거리 <input id="demo-distance" type="range" min="0" max="1" step=".01" value="0"></label>
-        <label>최대 음량 <input id="volume" type="range" min="0" max=".8" step=".01"></label>
         <p class="hint">데모에서 마우스를 화면 위쪽으로 움직이면 접근, 화면 밖으로 나가면 이탈합니다. 운영실 D · 수동 송출 Space · 전체화면 F · 소리 M</p>
       </section>
     </div>
   </dialog>
-  <script type="module" src="app.mjs?v=floor-rehearsal"></script>
+  <script type="module" src="app.mjs?v=broadcast-reboot"></script>
 </body>
 </html>

@@ -1,26 +1,29 @@
-const gainAt = (parameter, context, value, seconds = .11) => {
-  parameter.setTargetAtTime(value, context.currentTime, seconds);
+import { FINALE, PHOTO_DELAY } from './episode.mjs?v=broadcast-reboot';
+
+const ramp = (param, now, value, seconds = .025) => param.setTargetAtTime(value, now, seconds);
+const read = async url => {
+  const response = await fetch(url);
+  if (!response.ok) throw Error('방송 음원을 불러오지 못했습니다.');
+  return response.arrayBuffer();
 };
 
 export class BroadcastAudio {
-  constructor(voiceURL) {
-    this.voiceRequest = fetch(voiceURL).then(response => {
-      if (!response.ok) throw Error('뉴스 음원 파일을 찾을 수 없습니다.');
-      return response.arrayBuffer();
-    });
+  constructor(voiceURL, announcementURL) {
+    this.voiceRequest = read(voiceURL);
     this.voiceRequest.catch(() => {});
+    this.announcementRequest = read(announcementURL).catch(() => null);
+    this.nodes = new Set();
     this.enabled = false;
-    this.lastType = -Infinity;
   }
 
-  connect(node, volume, destination = this.master) {
-    const gain = this.context.createGain();
-    gain.gain.value = volume;
-    node.connect(gain).connect(destination);
-    return gain;
+  gain(parent, value = 0) {
+    const node = this.context.createGain();
+    node.gain.value = value;
+    node.connect(parent);
+    return node;
   }
 
-  filter(type, frequency, q) {
+  filter(type, frequency, q = .7) {
     const node = this.context.createBiquadFilter();
     node.type = type;
     node.frequency.value = frequency;
@@ -29,126 +32,238 @@ export class BroadcastAudio {
   }
 
   async start(offset) {
-    if (this.context && this.started) {
-      await this.context.resume();
-      this.enabled = true;
-      return;
-    }
     if (this.starting) return this.starting;
     this.context ||= new AudioContext();
     const ctx = this.context;
     this.starting = (async () => {
       await ctx.resume();
-      const voice = await ctx.decodeAudioData((await this.voiceRequest).slice(0));
-      const limit = ctx.createDynamicsCompressor();
-      limit.threshold.value = -17;
-      limit.knee.value = 10;
-      limit.ratio.value = 12;
-      limit.attack.value = .006;
-      limit.release.value = .24;
-      this.master = ctx.createGain();
-      this.master.gain.value = 0;
-      this.master.connect(limit).connect(ctx.destination);
-
-      const source = ctx.createBufferSource();
-      source.buffer = voice;
-      source.loop = true;
-      const speechBand = this.filter('highpass', 110, .7);
-      this.speech = this.filter('lowpass', 5200, .7);
-      source.connect(speechBand).connect(this.speech);
-      this.voice = this.connect(this.speech, .78);
-      const delay = ctx.createDelay(.4);
-      delay.delayTime.value = .135;
-      const echoBand = this.filter('bandpass', 900, .95);
-      speechBand.connect(delay).connect(echoBand);
-      this.echo = this.connect(echoBand, 0);
-
-      const noiseBuffer = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
-      const samples = noiseBuffer.getChannelData(0);
-      let last = 0;
-      for (let i = 0; i < samples.length; ++i) {
-        const white = Math.random() * 2 - 1;
-        last = last * .67 + white * .33;
-        samples[i] = last * .57 + white * .22;
+      if (ctx.state !== 'running') throw Error('운영실에서 소리 켜기를 다시 눌러 주세요.');
+      if (!this.news) {
+        const bytes = await this.voiceRequest;
+        const voice = await ctx.decodeAudioData(bytes.slice(0));
+        const announcement = await this.announcementRequest;
+        this.announcement = announcement && await ctx.decodeAudioData(announcement.slice(0)).catch(() => null);
+        this.build(voice, offset);
       }
-      const tape = ctx.createBufferSource();
-      tape.buffer = noiseBuffer;
-      tape.loop = true;
-      const staticBand = this.filter('bandpass', 1760, .8);
-      tape.connect(staticBand);
-      this.tape = this.connect(staticBand, 0);
-
-      const room = ctx.createOscillator();
-      room.type = 'sine';
-      room.frequency.value = 56.2;
-      this.room = this.connect(room, 0);
-      const basement = ctx.createOscillator();
-      basement.type = 'triangle';
-      basement.frequency.value = 39.4;
-      const low = this.filter('lowpass', 165, .62);
-      basement.connect(low);
-      this.basement = this.connect(low, 0);
-      this.sources = [source, tape, room, basement];
-      this.started = { at: ctx.currentTime, offset: offset % voice.duration, duration: voice.duration };
-      source.start(0, this.started.offset);
-      for (const oscillator of [tape, room, basement]) oscillator.start();
       this.enabled = true;
+      this.phase = null;
     })();
     try { await this.starting; }
     finally { this.starting = null; }
   }
 
-  time() {
-    if (!this.started) return null;
-    const { at, offset, duration } = this.started;
-    return (this.context.currentTime - at + offset) % duration;
-  }
-
-  update(volume, stress, overlay, reveal, burst = 0, silent = false) {
-    if (!this.started) return;
+  build(voice, offset) {
     const ctx = this.context;
-    gainAt(this.master.gain, ctx, this.enabled && !silent ? volume : 0, silent || burst > .05 ? .022 : .095);
-    gainAt(this.voice.gain, ctx, .78 * (1 - overlay * .97));
-    gainAt(this.speech.frequency, ctx, 5200 - stress * 2100);
-    gainAt(this.echo.gain, ctx, stress * .052 * (1 - overlay * .6));
-    gainAt(this.tape.gain, ctx, .012 + stress ** 2 * .21 + reveal * .09 + burst * .38, .032);
-    gainAt(this.room.gain, ctx, .019 + stress * .036);
-    gainAt(this.basement.gain, ctx, stress ** 2 * .14 + reveal * .05, .2);
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -18;
+    compressor.knee.value = 6;
+    compressor.ratio.value = 14;
+    compressor.attack.value = .003;
+    compressor.release.value = .17;
+    const ceiling = ctx.createWaveShaper();
+    const edge = .78;
+    ceiling.curve = Float32Array.from({ length: 1025 }, (_, i) => {
+      const sample = i / 512 - 1;
+      return Math.max(-edge, Math.min(edge, sample));
+    });
+    compressor.connect(ceiling).connect(ctx.destination);
+
+    this.master = this.gain(compressor);
+    this.music = this.gain(this.master);
+    this.effects = this.gain(this.master);
+    this.voice = this.gain(this.master);
+    this.newsLevel = this.gain(this.voice);
+    this.bed = this.gain(this.effects);
+    const base = ctx.createOscillator();
+    base.frequency.value = 58.6;
+    base.connect(this.bed);
+    base.start();
+    this.room = base;
+    const ticks = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
+    const samples = ticks.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+    this.noise = ticks;
+
+    const news = ctx.createBufferSource();
+    const band = this.filter('highpass', 105);
+    this.newsBand = this.filter('lowpass', 5100);
+    news.buffer = voice;
+    news.loop = true;
+    news.connect(band).connect(this.newsBand).connect(this.newsLevel);
+    this.radioClock = { at: ctx.currentTime, offset: offset % voice.duration, rate: 1, duration: voice.duration };
+    news.start(0, this.radioClock.offset);
+    this.news = news;
   }
 
-  tone(frequency, end, length, level, type = 'sine', delay = 0) {
-    if (!this.enabled || !this.started) return;
-    const ctx = this.context, now = ctx.currentTime + delay;
-    const source = ctx.createOscillator(), gain = ctx.createGain();
+  time() {
+    if (!this.radioClock) return null;
+    const { at, offset, rate, duration } = this.radioClock;
+    return (offset + (this.context.currentTime - at) * rate) % duration;
+  }
+
+  setRate(rate, now) {
+    if (this.radioClock.rate === rate) return;
+    this.radioClock.offset = this.time();
+    this.radioClock.at = now;
+    this.radioClock.rate = rate;
+    this.news.playbackRate.setValueAtTime(rate, now);
+  }
+
+  track(source, length, start, ...parts) {
+    const entry = { source, parts };
+    this.nodes.add(entry);
+    source.onended = () => {
+      source.disconnect();
+      for (const part of parts) part.disconnect();
+      this.nodes.delete(entry);
+    };
+    source.start(start);
+    source.stop(start + length);
+  }
+
+  cancelCues() {
+    for (const { source, parts } of this.nodes) {
+      try { source.stop(); } catch {}
+      source.disconnect();
+      for (const part of parts) part.disconnect();
+    }
+    this.nodes.clear();
+  }
+
+  silence() {
+    this.cancelCues();
+    this.phase = null;
+    if (this.master) {
+      this.master.gain.cancelScheduledValues(this.context.currentTime);
+      this.master.gain.setValueAtTime(0, this.context.currentTime);
+    }
+  }
+
+  shape(gain, at, end, attack, level) {
+    gain.setValueAtTime(.0001, at);
+    gain.exponentialRampToValueAtTime(level, at + attack);
+    gain.exponentialRampToValueAtTime(.0001, end);
+  }
+
+  tone(at, duration, from, to, level, type = 'sine', bus = this.effects) {
+    const source = this.context.createOscillator(), amp = this.gain(bus);
     source.type = type;
-    source.frequency.setValueAtTime(frequency, now);
-    source.frequency.exponentialRampToValueAtTime(end, now + length);
-    gain.gain.setValueAtTime(.0001, now);
-    gain.gain.exponentialRampToValueAtTime(level, now + .017);
-    gain.gain.exponentialRampToValueAtTime(.0001, now + length);
-    source.connect(gain).connect(this.master);
-    source.start(now);
-    source.stop(now + length + .02);
-    source.onended = () => { source.disconnect(); gain.disconnect(); };
+    source.frequency.setValueAtTime(from, at);
+    source.frequency.exponentialRampToValueAtTime(to, at + duration);
+    source.connect(amp);
+    this.shape(amp.gain, at, at + duration, Math.min(.024, duration * .2), level);
+    this.track(source, duration, at, amp);
   }
 
-  shutter() { this.tone(92, 46, .62, .17, 'triangle'); }
-
-  ident() {
-    this.tone(527, 505, .25, .047, 'triangle');
-    this.tone(403, 377, .42, .061, 'triangle', .19);
+  texture(at, duration, from, to, q, level, attack = .02) {
+    const source = this.context.createBufferSource(), amp = this.gain(this.effects);
+    const band = this.filter('bandpass', from, q);
+    band.frequency.setValueAtTime(from, at);
+    band.frequency.exponentialRampToValueAtTime(to, at + duration);
+    source.buffer = this.noise;
+    source.loop = true;
+    source.connect(band).connect(amp);
+    this.shape(amp.gain, at, at + duration, Math.min(attack, duration * .65), level);
+    this.track(source, duration, at, band, amp);
   }
 
-  scare() {
-    this.tone(187, 41, .48, .22, 'triangle');
-    this.tone(639, 88, .26, .095, 'sawtooth');
+  announcementCue(at) {
+    if (!this.announcement) return;
+    const source = this.context.createBufferSource();
+    const band = this.filter('lowpass', 4000);
+    const amp = this.gain(this.voice, .74);
+    const duration = this.announcement.duration;
+    band.frequency.setValueAtTime(4000, at + duration * .65);
+    band.frequency.linearRampToValueAtTime(1580, at + duration);
+    source.playbackRate.setValueAtTime(1, at + duration * .65);
+    source.playbackRate.linearRampToValueAtTime(.82, at + duration);
+    source.buffer = this.announcement;
+    source.connect(band).connect(amp);
+    this.track(source, duration + .42, at, band, amp);
   }
 
-  type() {
-    if (!this.started || this.context.currentTime - this.lastType < .145) return;
-    this.lastType = this.context.currentTime;
-    this.tone(930, 530, .060, .033, 'triangle');
+  cues(phase, duration, strength) {
+    this.cancelCues();
+    const now = this.context.currentTime;
+    if (phase === 'intrusion') {
+      this.tone(now, .39, 112, 45, .36, 'triangle');
+      this.texture(now, .18, 3100, 1190, .75, .35, .014);
+      this.texture(now + .25, .41, 790, 1780, 2.2, .19, .021);
+      this.texture(now + 1.45, .19, 2140, 1190, 1.5, .13);
+    }
+    if (phase === 'ident') {
+      this.announcementCue(now + .29);
+      this.texture(now + .19, .30, 1930, 1210, 2, .11);
+      this.texture(now + duration - .43, .26, 1220, 2350, 2, .10);
+    }
+    if (phase === 'notice') {
+      this.texture(now + .11, .39, 850, 2820, 1.1, .27, .066);
+      this.texture(now + .24, .27, 1900, 950, 2, .13, .038);
+      this.tone(now + PHOTO_DELAY, .30, 119, 53, .25, 'triangle');
+      this.tone(now + PHOTO_DELAY, duration - PHOTO_DELAY - .32, 1030, 992, .023);
+      this.tone(now + PHOTO_DELAY + .025, duration - PHOTO_DELAY - .35, 1038, 1001, .018);
+      for (const fraction of [.31, .54, .76]) {
+        const at = now + duration * fraction;
+        this.tone(at, .22, 79, 51, .17, 'triangle');
+        this.tone(at + .17, .21, 70, 46, .13, 'triangle');
+      }
+    }
+    if (phase === 'reveal') {
+      const span = duration - FINALE.silence - .08;
+      this.texture(now + span * .09, span * .17, 390, 730, 2, .11, .23);
+      this.texture(now + span * .24, span * .21, 540, 970, 4, .12, .37);
+      this.texture(now + span * .58, span * .30, 870, 530, 4.5, .19, .21);
+      const footsteps = [.39, .64, .79, .91];
+      for (const [i, fraction] of footsteps.entries()) {
+        const at = now + span * fraction;
+        this.tone(at, .20, 112 - i * 7, 50, .095 + .025 * i, 'triangle');
+        this.texture(at, .16, 960 + i * 145, 340, 1.3, .08 + .025 * i);
+      }
+    }
+    if (phase === 'scare') {
+      this.texture(now, .53, 470, 1750, 4.7, .50 * strength, .057);
+      this.texture(now + .015, .24, 1230, 2010, 6.6, .27 * strength, .035);
+      this.tone(now, .48, 120, 40, .51 * strength, 'triangle');
+      this.tone(now + .013, .25, 730, 510, .16 * strength, 'triangle');
+      this.texture(now, .11, 4220, 1240, .9, .24 * strength, .011);
+    }
+    if (phase === 'cut') this.texture(now, .15, 1240, 620, 2.5, .045);
   }
 
-  close() { this.context?.close().catch(() => {}); }
+  bumper(at) {
+    for (const [i, pitch] of [220, 277.18, 329.63, 440].entries()) {
+      this.tone(at + i * .115, .48, pitch, pitch, .045, 'triangle', this.music);
+    }
+  }
+
+  update(settings, phase, age, duration, programTime) {
+    if (!this.news) return;
+    const live = this.enabled && this.context.state === 'running';
+    const now = this.context.currentTime;
+    if (this.phase !== phase) {
+      if (live) this.cues(phase, duration, .35 + .65 * settings.scareStrength);
+      else this.cancelCues();
+      this.phase = phase;
+    }
+    const news = ['normal', 'lead', 'cooldown'].includes(phase);
+    const slow = phase === 'lead' && age >= duration - 1;
+    this.setRate(slow ? .84 : 1, now);
+    const floor = phase === 'ident' ? .065 : phase === 'notice' && age < duration - .3 ? .064
+      : phase === 'reveal' && age < duration - FINALE.silence ? .024 + age / duration * .047 : 0;
+    const intro = news && programTime < 1.8;
+    if (live && intro && !this.intro) this.bumper(now);
+    this.intro = intro;
+    ramp(this.master.gain, now, live ? settings.volume : 0, .025);
+    ramp(this.music.gain, now, settings.musicVolume);
+    ramp(this.effects.gain, now, settings.effectsVolume);
+    ramp(this.voice.gain, now, settings.voiceVolume);
+    ramp(this.newsLevel.gain, now, news ? .84 : 0, news ? .06 : .009);
+    ramp(this.newsBand.frequency, now, slow ? 3300 : 5100);
+    ramp(this.bed.gain, now, floor, .018);
+  }
+
+  close() {
+    this.silence();
+    this.context?.close().catch(() => {});
+  }
 }

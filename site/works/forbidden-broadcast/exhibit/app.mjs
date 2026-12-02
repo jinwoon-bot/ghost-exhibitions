@@ -1,33 +1,44 @@
 import { Camera } from '../src/camera.mjs';
 import { FaceInput } from './detector.mjs';
-import { COPY, FINALE, Episode, Proximity, clamp, smooth } from './episode.mjs?v=floor-rehearsal';
-import { BroadcastAudio } from './audio.mjs?v=hard-cut';
-import { NewsPicture, SignalPicture, clearPhoto, drawCover, loadImage, webcamPortrait } from './visual.mjs?v=hard-cut';
+import { COPY, FINALE, PHOTO_DELAY, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=broadcast-reboot';
+import { BroadcastAudio } from './audio.mjs?v=broadcast-reboot';
+import { NewsPicture, SignalPicture, clearPhoto, drawCover, loadImage, webcamPortrait } from './visual.mjs?v=broadcast-reboot';
 import { DistanceReadings, minimumRange, rangeLimit } from './distance.mjs';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const cameraSetup = params.get('camera') === '1';
-const defaults = { near: .37, far: .11, mirror: true, lowLight: true, volume: .55, device: '' };
+const ranges = {
+  ...timing,
+  sensitivity: { value: .34, min: .12, max: .82 },
+  volume: { value: .55, min: 0, max: .8 },
+  musicVolume: { value: .55, min: 0, max: 1 },
+  effectsVolume: { value: .78, min: 0, max: 1 },
+  voiceVolume: { value: .92, min: 0, max: 1 },
+  scareStrength: { value: .78, min: .15, max: 1 },
+  noise: { value: .72, min: 0, max: 1 },
+};
+const defaults = { near: .37, far: .11, mirror: true, lowLight: true, device: '', finalScare: true };
+const kst = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const key = 'dongmyeong-missing-exhibit-settings-v1';
 const settings = loadSettings();
 const screen = $('screen'), panel = $('operator'), video = $('input');
 const portrait = $('portrait'), paper = $('paper');
 const prox = new Proximity(), episode = new Episode();
 const distance = new DistanceReadings();
-const audio = new BroadcastAudio('assets/news.wav');
+const audio = new BroadcastAudio('assets/news.wav', 'assets/record-announcement.wav');
 const signal = new SignalPicture($('signal'));
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const glyphs = COPY.map(row => Array.from(row.text));
-const copyNodes = [$('line-0'), $('line-1'), $('line-2'), $('small-line')];
+const copyNodes = [$('line-0'), $('line-1'), $('line-2'), $('line-3'), $('small-line')];
 
 let mode = 'idle', fallback, defaultPhoto, news, program, filmed;
-let latest = null, stableAt = 0, portraitAt = 0, portraitLocked = false;
+let latest = null, stableAt = 0, subject = null, portraitLocked = false, customFallback = false;
 let cameraState = '카메라 대기', modelState = '', audioError = '', luma = null, faceKind = '';
 let generation = 0, busy = false, retryAt = 0, retryCount = 0;
 let demo = 0, manual = false, cameraWanted = false, chosenHeadline = -1;
-let boot = performance.now(), lastFrame = 0, lastStatus = 0, lastAudio = 0;
-let intensity = 0, lastPhase = 'normal', typed = 0;
+let boot = performance.now(), lastFrame = 0, lastStatus = 0, lastAudio = 0, soundPhase;
+let intensity = 0, lastPhase = 'normal', nextClock = 0;
 let detectedAt = null, lastIdentMs = null, lastNoticeMs = null;
 let wakeLock = null, wakePending = false;
 
@@ -42,7 +53,9 @@ function loadSettings() {
       Math.max(rangeLimit.nearMin, far + minimumRange), rangeLimit.nearMax),
     mirror: typeof data.mirror === 'boolean' ? data.mirror : true,
     lowLight: typeof data.lowLight === 'boolean' ? data.lowLight : true,
-    volume: number(data.volume, defaults.volume, 0, .8),
+    ...Object.fromEntries(Object.entries(ranges).map(([name, rule]) =>
+      [name, number(data[name], rule.value, rule.min, rule.max)])),
+    finalScare: typeof data.finalScare === 'boolean' ? data.finalScare : true,
     device: typeof data.device === 'string' ? data.device : '',
   };
 }
@@ -52,12 +65,18 @@ function save() {
   syncSettings();
 }
 
+const settingInput = name => $(name === 'notice' ? 'setting-notice' : name);
+
 function syncSettings() {
   $('far').value = settings.far;
   $('near').value = settings.near;
   $('far-value').value = settings.far.toFixed(3);
   $('near-value').value = settings.near.toFixed(3);
-  $('volume').value = settings.volume;
+  for (const name of Object.keys(ranges)) {
+    settingInput(name).value = settings[name];
+    $(name + '-value').value = name in timing ? settings[name].toFixed(1) + '초' : Math.round(settings[name] * 100) + '%';
+  }
+  $('final-scare').checked = settings.finalScare;
   $('mirror').checked = settings.mirror;
   $('low-light').checked = settings.lowLight;
   video.classList.toggle('mirror', settings.mirror);
@@ -85,6 +104,16 @@ function receive({ candidates, luma: light, now }) {
   luma = light;
   const best = candidates.reduce((maximum, item) => !maximum || item.score > maximum.score ? item : maximum, null);
   prox.feed(now, best);
+  if (subject && !portraitLocked) {
+    const fromPerson = subject.kind === 'person';
+    const headY = subject.y - (fromPerson ? subject.h * .43 : 0);
+    const separation = item => Math.hypot(subject.x - item.x, headY - item.y);
+    const matches = candidates.filter(item => item.kind === 'face' &&
+      separation(item) < (fromPerson ? .16 : .115) &&
+      Math.abs(subject.score - item.score) < Math.max(.15, subject.score * .44));
+    const closest = matches.reduce((a, b) => !a || separation(b) < separation(a) ? b : a, null);
+    if (closest) subject = { ...closest, now };
+  }
   faceKind = best?.kind || '';
   if (!best) {
     if (latest && now - latest.now > 370) latest = null;
@@ -120,74 +149,72 @@ function clearPortrait() {
   clearPhoto(portrait);
   clearPhoto(paper);
   portraitLocked = false;
+  subject = null;
   delete screen.dataset.portrait;
+  $('photo-status').textContent = '사진 수신 중';
+  $('photo-label').textContent = '접수 사진';
 }
 
 function resetEpisode(armed = true) {
   episode.reset(armed);
   clearPortrait();
   manual = false;
-  typed = 0;
-  portraitAt = 0;
+  audio.silence();
   lastPhase = 'normal';
   detectedAt = null;
   for (const node of copyNodes) {
     node.textContent = '';
     node.classList.remove('typing');
   }
-  for (const id of ['station-card', 'notice', 'final-shot', 'shock-cut']) scene(id, 0);
+  for (const id of ['station-card', 'notice', 'final-shot', 'shock-cut']) scene(id, false);
   screen.dataset.phase = 'normal';
 }
 
-function scene(id, alpha) {
+function scene(id, visible) {
   const layer = $(id);
-  const opacity = alpha < .008 ? '0' : alpha.toFixed(3);
-  const hidden = String(alpha < .45);
-  if (layer.style.opacity !== opacity) layer.style.opacity = opacity;
+  layer.classList.toggle('on', visible);
+  const hidden = String(!visible);
   if (layer.getAttribute('aria-hidden') !== hidden) layer.setAttribute('aria-hidden', hidden);
 }
 
 function lockPortrait(now) {
   if (portraitLocked) return;
+  portraitLocked = true;
   const canUseFace = mode === 'camera' && !manual && $('allow-face').checked;
-  let image = fallback;
-  let kind = 'fallback';
+  let image = !canUseFace || customFallback ? fallback : null;
+  let kind = image ? 'fallback' : 'unverified';
   if (canUseFace) {
-    portraitAt ||= now;
-    const stable = latest?.kind === 'face' && now - latest.now < 335 &&
-      latest.now - stableAt >= 195 && video.readyState >= 2 && camera.healthy(now);
-    if (stable) {
+    const seen = subject?.kind === 'face' && now - subject.now < 335 &&
+      (luma === null || luma >= 19) && video.readyState >= 2 && camera.healthy(now);
+    if (seen) {
       try {
-        image = webcamPortrait(video, latest, settings.mirror, settings.lowLight ? luma : 95);
+        image = webcamPortrait(video, subject, settings.mirror, settings.lowLight ? luma : 95);
         kind = 'audience';
       } catch {}
     }
-    if (kind !== 'audience' && faceKind !== 'person' && now - portraitAt < 590) return;
   }
-  if (!image) return;
-  const photo = portrait.getContext('2d');
-  photo.filter = 'saturate(.66) contrast(1.07)';
-  drawCover(photo, image, portrait.width, portrait.height);
-  const held = paper.getContext('2d');
-  held.filter = 'saturate(.46) brightness(1.11)';
-  drawCover(held, portrait, paper.width, paper.height);
-  if (kind === 'audience') clearPhoto(image);
-  portraitLocked = true;
+  subject = null;
+  if (image) {
+    const photo = portrait.getContext('2d');
+    photo.filter = 'grayscale(1) contrast(1.19) brightness(.91)';
+    drawCover(photo, image, portrait.width, portrait.height);
+    const held = paper.getContext('2d');
+    held.filter = 'grayscale(1) contrast(.85) brightness(1.10)';
+    drawCover(held, portrait, paper.width, paper.height);
+    if (kind === 'audience') clearPhoto(image);
+  }
   screen.dataset.portrait = kind;
+  $('photo-status').textContent = kind === 'unverified' ? '사진 미확인' : '';
+  $('photo-label').textContent = kind === 'fallback' ? '대체 자료 사진' : '접수 사진';
 }
 
-function type(t) {
-  let visible = 0;
-  for (let i = 0; i < COPY.length; i++) {
-    const { start, step } = COPY[i];
-    const count = t < start ? 0 : Math.min(glyphs[i].length, 1 + Math.floor((t - start) / step));
+function type(t, duration) {
+  for (const [i, { at, span }] of COPY.entries()) {
+    const count = Math.floor(clamp((t / duration - at) / span) * glyphs[i].length);
     const result = glyphs[i].slice(0, count).join('');
     if (copyNodes[i].textContent !== result) copyNodes[i].textContent = result;
     copyNodes[i].classList.toggle('typing', count > 0 && count < glyphs[i].length);
-    visible += count;
   }
-  if (visible > typed) audio.type();
-  typed = visible;
 }
 
 function status() {
@@ -195,9 +222,12 @@ function status() {
   const observation = luma === null ? '' : ' · 밝기 ' + Math.round(luma);
   const delayed = luma !== null && now - prox.lastAnalysis > 700;
   const detection = delayed ? ' · 분석 결과 지연' : faceKind === 'face' ? ' · 얼굴 감지' :
-    faceKind === 'person' ? ' · 사람 영역 감지 / 대체 사진 적용' : '';
+    faceKind === 'person' ? ' · 사람 영역 감지' : '';
   const dark = !delayed && luma !== null && luma < 22 && !faceKind ? ' · 어두운 상태 / 수동 송출 가능' : '';
-  $('status').value = (mode === 'demo' ? '마우스 데모' : cameraState) + (mode === 'camera' && modelState ? ' · ' + modelState : '') + observation + detection + dark + audioError;
+  $('status').value = (mode === 'demo' ? '마우스 데모' : cameraState) + (mode === 'camera' && modelState ? ' · ' + modelState : '') + observation + detection + dark;
+  $('audio-status').textContent = audioError || (audio.enabled
+    ? audio.announcement ? '뉴스·음악·효과음·안내 음성 재생 가능' : '안내 음성 파일을 열 수 없습니다'
+    : '브라우저에서 재생하려면 소리 켜기를 눌러 주세요.');
   $('connect').disabled = $('start-camera-exhibit').disabled = busy || !news;
   $('intensity').value = intensity;
   const reading = mode === 'camera' ? distance.read(now) : null;
@@ -298,7 +328,7 @@ async function setAudio(enabled) {
   audioError = '';
   try {
     if (enabled && !audio.enabled) await audio.start(programTime(performance.now()));
-    if (!enabled) audio.enabled = false;
+    if (!enabled) { audio.enabled = false; audio.silence(); }
     $('sound-toggle').textContent = audio.enabled ? '소리 끄기' : '소리 켜기';
   } catch (error) {
     audioError = ' · 소리 연결 실패: ' + error.message;
@@ -321,15 +351,16 @@ function programTime(now) {
   return clock % (program?.duration || 1);
 }
 
-function setHeadline(time) {
+function setHeadline(time, now) {
   const index = program.stories.findLastIndex(story => time >= story.start);
   if (index !== chosenHeadline) {
     chosenHeadline = index;
     $('headline').textContent = program.stories[index]?.headline || program.stories[0].headline;
   }
-  const minute = Math.floor(time / 60) + 42;
-  const clock = '18:' + String(minute).padStart(2, '0');
-  if ($('clock').textContent !== clock) $('clock').textContent = clock;
+  if (now >= nextClock) {
+    $('clock').textContent = kst.format(new Date());
+    nextClock = now + 950;
+  }
 }
 
 function syncFilm(time) {
@@ -351,7 +382,7 @@ function frame(now) {
   if (mode === 'camera' && cameraWanted) {
     const live = camera.healthy(now);
     if (live) face.tick(video, now, settings.lowLight);
-    if (face.stalled(now)) {
+    if (!busy && !retryAt && (face.stalled(now) || (live && !face.ready))) {
       modelState = '인식이 멈춰 재연결 대기 중';
       face.stop();
       scheduleRetry();
@@ -365,24 +396,26 @@ function frame(now) {
 
   const override = manual ? .98 : mode === 'demo' ? demo : null;
   intensity = prox.update(now, step, settings.far, settings.near, override);
-  const present = manual || (mode === 'demo' && demo >= .34) ||
+  const present = manual || (mode === 'demo' && demo > .08) ||
     (mode === 'camera' && cameraWanted && prox.present(now));
-  const outcome = episode.update(step, intensity, present);
-  if (outcome) resetEpisode(outcome === 'departure' || !present);
-  const { phase, age, alpha } = episode;
+  const observed = mode !== 'camera' || (cameraWanted && camera.healthy(now) && now - prox.lastAnalysis < 760);
+  const outcome = episode.update(step, intensity, present, settings, manual, observed);
+  if (outcome) resetEpisode(false);
+  const { phase, age, durations } = episode;
+  const duration = durations[phase] || 1;
+  const progress = clamp(age / duration);
   if (phase !== lastPhase) {
-    if (phase === 'ident') {
-      audio.ident();
-      if (detectedAt !== null && !manual) {
-        const delay = now - detectedAt;
-        lastIdentMs = delay <= 1000 ? Math.round(delay) : null;
-        lastNoticeMs = null;
-      }
+    if (phase === 'lead') {
+      if (mode === 'camera' && !manual && latest && now - latest.now < 335) subject = { ...latest };
+      lastIdentMs = null;
+      lastNoticeMs = null;
     }
-    if (phase === 'reveal') audio.shutter();
-    if (phase === 'leaving') clearPortrait();
-    if (phase === 'scare') audio.scare();
-    if (phase === 'cooldown') {
+    if (phase === 'ident' && detectedAt !== null && !manual) lastIdentMs = Math.round(now - detectedAt);
+    if (phase === 'notice' && detectedAt !== null && !manual) {
+      lastNoticeMs = Math.round(now - detectedAt);
+      detectedAt = null;
+    }
+    if (phase === 'cut') {
       manual = false;
       clearPortrait();
     }
@@ -391,41 +424,68 @@ function frame(now) {
   }
 
   const t = programTime(now);
-  const burst = phase === 'notice' ? 1 - smooth(.035, .56, age)
-    : phase === 'scare' ? .88 * (1 - smooth(.035, .21, age)) : 0;
-  const overlay = Math.max(...Object.values(alpha));
-  const stress = ['notice', 'reveal', 'scare'].includes(phase) ? .27 + .65 * intensity : 0;
-  const voice = program.envelope[Math.floor(t * program.envelopeRate)] / 255 || 0;
-  if (overlay < .994) {
-    if (!syncFilm(t)) news.draw(t, voice, stress * .55, reduced.matches);
-    setHeadline(t);
+  const showingNews = ['normal', 'lead', 'intrusion', 'cooldown'].includes(phase);
+  if (showingNews) {
+    const voice = program.envelope[Math.floor(t * program.envelopeRate)] / 255 || 0;
+    if (!syncFilm(t)) news.draw(t, voice, 0, reduced.matches);
+    setHeadline(t, now);
   }
-  scene('station-card', alpha.ident);
-  scene('notice', alpha.notice);
-  scene('final-shot', alpha.reveal);
-  scene('shock-cut', alpha.interrupt);
-  if (phase === 'notice' && alpha.notice >= .45 && detectedAt !== null && !manual) {
-    const delay = now - detectedAt;
-    lastNoticeMs = lastIdentMs !== null && delay < 3800 ? Math.round(delay) : null;
-    detectedAt = null;
-  }
+  scene('station-card', phase === 'ident');
+  scene('notice', phase === 'notice');
+  scene('final-shot', phase === 'reveal' || phase === 'scare');
+  scene('shock-cut', phase === 'cut');
+  const interrupted = phase === 'intrusion' && age >= .42 && age < .58;
+  screen.toggleAttribute('data-dropout', interrupted);
+  const roll = phase === 'intrusion' && !reduced.matches
+    ? (age < .42 ? Math.sin(age * 17) * (1 - age) * 10 : age < 1.45 ? 6 * (1 - progress) : 0) : 0;
+  $('news').style.transform = roll ? `translateX(${roll}%) scale(1.04)` : '';
   if (phase === 'notice') {
-    lockPortrait(now);
-    const campusOpacity = (1 - smooth(.64, 2.15, episode.dossierTime)).toFixed(3);
-    if ($('notice-campus').style.opacity !== campusOpacity) $('notice-campus').style.opacity = campusOpacity;
-    type(episode.dossierTime);
+    if (age >= PHOTO_DELAY) lockPortrait(now);
+    type(age, duration);
   }
-  const silent = phase === 'cut' || (phase === 'reveal' && age >= FINALE.corridor - FINALE.silence);
-  signal.draw(now, phase === 'cut' ? 0 : stress, phase === 'cut' ? 0 : alpha.reveal, reduced.matches, burst, phase);
-  if (now - lastAudio >= 57) {
+  if (phase === 'reveal' || phase === 'scare') {
+    renderHall(phase, age, duration);
+  }
+  const burst = phase === 'intrusion' ? (.65 + .35 * (1 - progress)) * (interrupted ? 0 : 1)
+    : phase === 'scare' ? settings.scareStrength * (1 - smooth(.15, .70, age)) * .60
+    : phase === 'cut' && age < .14 ? (1 - age / .14) * .13 : 0;
+  const stress = phase === 'reveal' ? .27 + .37 * progress
+    : phase === 'ident' || phase === 'notice' ? .17 : 0;
+  signal.draw(now, stress, phase === 'reveal' ? progress : 0, reduced.matches, burst, phase, settings.noise);
+  if (phase !== soundPhase || now - lastAudio >= 52) {
+    soundPhase = phase;
     lastAudio = now;
-    audio.update(settings.volume, stress, overlay, alpha.reveal, reduced.matches ? burst * .35 : burst, silent);
+    audio.update(settings, phase, age, duration, t);
   }
 
   if (panel.open && now - lastStatus >= 580) {
     lastStatus = now;
     status();
   }
+}
+
+function renderHall(phase, age, duration) {
+  const stage = $('apparition');
+  const rush = phase === 'scare';
+  const scale = settings.scareStrength;
+  const near = rush ? smooth(.025, .62, age) : 0;
+  const movement = rush ? 1 : smooth(.36, .90, age / duration);
+  const bodyScale = .41 + .31 * movement + near * (.68 + .17 * scale);
+  const x = reduced.matches ? 0 : Math.sin(age * (rush ? 29 : 9.2)) * (rush ? (1 - near) * 1.3 * scale : .32 * movement);
+  const y = -19.6 + movement * 12 + near * 17;
+  const lift = rush ? 1 : smooth(duration - 1.12, duration - .40, age);
+  const close = rush ? smooth(.28, .57, age) : 0;
+  const jolt = reduced.matches ? 0 : Math.sin(age * 39) * (1 - smooth(.32, .68, age)) * scale;
+  stage.style.transform = `translate(${x.toFixed(2)}%, ${y.toFixed(2)}%) scale(${bodyScale.toFixed(3)})`;
+  stage.style.opacity = (1 - close).toFixed(3);
+  const shadow = $('hall-shadow');
+  shadow.style.top = (89.8 + y).toFixed(2) + '%';
+  shadow.style.width = (16 * bodyScale).toFixed(2) + '%';
+  shadow.style.opacity = (.73 * (1 - close)).toFixed(3);
+  $('hall-head').style.opacity = lift.toFixed(3);
+  $('hall-impact').style.opacity = close.toFixed(3);
+  $('hall-impact').style.transform = rush
+    ? `translateX(${jolt.toFixed(2)}%) scale(${(1 + (.095 + scale * .10) * near).toFixed(3)})` : '';
 }
 
 function operator() {
@@ -442,6 +502,7 @@ function manualStart() {
   if (!news) return;
   resetEpisode();
   manual = true;
+  if (!audio.enabled) void setAudio(true);
   if (panel.open) panel.close();
 }
 
@@ -464,14 +525,38 @@ $('connect').onclick = () => connect();
 $('start-camera-exhibit').onclick = startCameraExhibit;
 $('disconnect').onclick = () => { stopInputs(); mode = 'idle'; resetEpisode(); status(); };
 $('manual').onclick = manualStart;
-$('reset').onclick = () => { resetEpisode(); prox.filtered = 0; demo = 0; $('demo-distance').value = '0'; clearObservation(); };
+$('reset').onclick = () => {
+  resetEpisode(false);
+  prox.filtered = 0;
+  demo = 0;
+  $('demo-distance').value = '0';
+};
 $('sound-toggle').onclick = toggleAudio;
 $('fullscreen').onclick = full;
 $('mirror').onchange = e => { settings.mirror = e.target.checked; save(); };
-$('allow-face').onchange = () => { if (screen.dataset.portrait === 'audience') resetEpisode(); };
+$('allow-face').onchange = () => {
+  if (screen.dataset.portrait === 'audience') {
+    clearPortrait();
+    portraitLocked = true;
+    screen.dataset.portrait = 'unverified';
+    $('photo-status').textContent = '사진 미확인';
+  }
+};
 $('low-light').onchange = e => { settings.lowLight = e.target.checked; if (settings.lowLight) face.enableBackup(); save(); };
 $('device').onchange = e => { settings.device = e.target.value; save(); if (mode === 'camera') connect(); };
-$('volume').oninput = e => { settings.volume = Number(e.target.value); save(); };
+for (const name of Object.keys(ranges)) {
+  settingInput(name).oninput = e => { settings[name] = Number(e.target.value); save(); };
+}
+$('final-scare').onchange = e => { settings.finalScare = e.target.checked; save(); };
+$('settings-reset').onclick = () => {
+  const changedDevice = settings.device !== defaults.device;
+  for (const [name, rule] of Object.entries(ranges)) settings[name] = rule.value;
+  Object.assign(settings, defaults);
+  $('device').value = settings.device;
+  face.enableBackup();
+  save();
+  if (changedDevice && mode === 'camera') void connect();
+};
 for (const side of ['far', 'near']) {
   $(side).oninput = e => {
     calibrate(side, Number(e.target.value));
@@ -505,6 +590,7 @@ $('fallback').onchange = async ({ target }) => {
     const thumb = new OffscreenCanvas(360, 450);
     drawCover(thumb.getContext('2d'), decoded, 360, 450);
     fallback = thumb;
+    customFallback = true;
     label.textContent = '대체 사진 적용 · 현재 탭에서 사용';
   } catch {
     label.textContent = '사진을 열 수 없습니다. 다른 파일을 선택하세요.';
@@ -513,7 +599,7 @@ $('fallback').onchange = async ({ target }) => {
   }
 };
 
-$('restore-fallback').onclick = () => { fallback = defaultPhoto; $('fallback-status').textContent = '기본 창작 인물 사진'; };
+$('restore-fallback').onclick = () => { fallback = defaultPhoto; customFallback = false; $('fallback-status').textContent = '기본 창작 인물 사진'; };
 $('mouse-mode').onclick = demoMode;
 $('demo-distance').oninput = ({ target }) => {
   const value = Number(target.value);
@@ -556,10 +642,9 @@ navigator.mediaDevices?.addEventListener('devicechange', () => {
 document.addEventListener('visibilitychange', () => {
   lastFrame = 0;
   if (document.hidden) {
-    audio.update(0, 0, 0, 0);
     clearObservation();
     prox.filtered = 0;
-    resetEpisode();
+    resetEpisode(false);
   } else void keepScreenAwake();
 });
 window.addEventListener('pagehide', () => {
@@ -582,7 +667,7 @@ Promise.all([
     return response.json();
   }),
   ...['campus', 'hall-day', 'hall-night'].map(name => loadImage('assets/' + name + '.jpg')),
-  loadImage('assets/hall-close.webp'),
+  ...['hall-close', 'hall-clean', 'hall-body', 'hall-head'].map(name => loadImage('assets/' + name + '.webp')),
 ]).then(([anchor, sample, rundown]) => {
   news = new NewsPicture($('anchor'), anchor);
   defaultPhoto = fallback = sample;

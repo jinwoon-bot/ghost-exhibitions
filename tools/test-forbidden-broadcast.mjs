@@ -1,39 +1,68 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Episode, FINALE } from '../site/works/forbidden-broadcast/exhibit/episode.mjs';
+import { Episode, PHOTO_DELAY, COPY } from '../site/works/forbidden-broadcast/exhibit/episode.mjs';
 
-function advance(episode, seconds, present, onPhase = () => {}) {
-  for (let i = 0; i < Math.ceil(seconds / .025); i++) {
-    const before = episode.phase;
-    const outcome = episode.update(.025, present ? .8 : 0, present);
-    if (episode.phase !== before) onPhase(episode.phase);
-    if (outcome) return outcome;
+const dt = .01;
+function advance(episode, seconds, intensity, present, settings, observed = true) {
+  for (let tick = 0; tick < Math.round(seconds / dt); tick++) {
+    episode.update(dt, intensity, present, settings, false, observed);
   }
-  return null;
 }
 
-test('a visitor starts one broadcast, and a fresh approach can start the next broadcast', () => {
+test('near approach keeps the normal news for five seconds and resolves all seven beats in 25 seconds', () => {
   const episode = new Episode();
-  const phases = [];
-  assert.equal(advance(episode, 20, false), null);
-  assert.equal(advance(episode, 20, true, phase => phases.push(phase)), 'cycle-complete');
-  assert.deepEqual(phases, ['ident', 'notice', 'reveal', 'scare', 'cut', 'cooldown']);
-  episode.reset(false);
-  advance(episode, 20, true);
+  advance(episode, 35, .18, true);
   assert.equal(episode.phase, 'normal');
-  advance(episode, .45, false);
-  advance(episode, .025, true);
-  assert.equal(episode.phase, 'ident');
+  advance(episode, .18, .8, true);
+  assert.equal(episode.phase, 'lead');
+  const changes = [];
+  for (let i = 0; i < 2600; i++) {
+    const previous = episode.phase;
+    episode.update(dt, .8, true);
+    if (episode.phase !== previous) changes.push([episode.phase, (i + 1) * dt]);
+  }
+  const expected = [
+    ['intrusion', 5], ['ident', 7], ['notice', 11], ['reveal', 17],
+    ['scare', 22], ['cut', 23], ['cooldown', 23.82], ['normal', 25],
+  ];
+  assert.deepEqual(changes.map(([phase]) => phase), expected.map(([phase]) => phase));
+  for (let i = 0; i < expected.length; i++) {
+    assert.ok(Math.abs(changes[i][1] - expected[i][1]) <= .03, JSON.stringify(changes));
+  }
 });
 
-test('leaving the missing-person notice cancels its finale and rearms the next approach', () => {
+test('one active episode survives tracking loss and an occupying visitor cannot replay it', () => {
   const episode = new Episode();
-  advance(episode, FINALE.ident + .15, true);
+  advance(episode, .18, .87, true);
+  advance(episode, 4, 0, false);
+  assert.equal(episode.phase, 'lead');
+  advance(episode, 8, 0, false);
   assert.equal(episode.phase, 'notice');
-  assert.equal(advance(episode, 3, false), 'departure');
-  assert.equal(episode.phase, 'leaving');
-  episode.reset();
-  advance(episode, .025, true);
-  assert.equal(episode.phase, 'ident');
-  assert.equal(episode.dossierTime, 0);
+  advance(episode, 20, .87, true);
+  assert.equal(episode.phase, 'normal');
+  assert.equal(episode.armed, false);
+  advance(episode, 5, 0, false, {}, false);
+  advance(episode, 3, .87, true);
+  assert.equal(episode.phase, 'normal');
+  advance(episode, .35, 0, false);
+  advance(episode, 3, .87, true);
+  assert.equal(episode.phase, 'normal');
+  advance(episode, 1.05, .09, true);
+  advance(episode, .20, .87, true);
+  assert.equal(episode.phase, 'lead');
+});
+
+test('operator times are frozen when a cycle begins, and disabled finale skips the rush', () => {
+  const episode = new Episode();
+  const settings = { finalScare: false, lead: 2, ident: 3.7, notice: 4.5, reveal: 3 };
+  episode.update(dt, 0, false, settings, true);
+  const phases = [];
+  for (let i = 0; i < 2200; i++) {
+    const previous = episode.phase;
+    episode.update(dt, 0, false, { ...settings, finalScare: true, lead: 12 });
+    if (episode.phase !== previous) phases.push(episode.phase);
+  }
+  assert.deepEqual(phases, ['intrusion', 'ident', 'notice', 'reveal', 'cut', 'cooldown', 'normal']);
+  assert.equal(PHOTO_DELAY, 1);
+  assert.ok(COPY.at(-1).at + COPY.at(-1).span < 1);
 });
