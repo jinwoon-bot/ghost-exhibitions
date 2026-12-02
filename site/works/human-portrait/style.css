@@ -33,3 +33,10 @@
 .gwan-mode .photograph>img,.gwan-mode .photograph>canvas{visibility:hidden}
 body.started #operatorHandle{display:none}
 #startPortraitMode{margin:0 0 14px}
+
+#gwan{transform-origin:50% 46%}
+.gwan-mode .photograph{overflow:hidden}
+#motion-preview{max-width:100%;height:auto}
+#motion-status{display:block;margin-top:.55rem;font-size:.8rem;line-height:1.5}
+#motion-controls label{display:flex;justify-content:space-between;gap:.5rem}
+#motion-controls input[type=number]{width:6rem}

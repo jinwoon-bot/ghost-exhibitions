@@ -1,7 +1,10 @@
 import { EyeComposite } from "../dokkaebi/lib/eye-composite.mjs?v=scene-polish";
 import { Gaze } from "../dokkaebi/lib/gaze.js?v=2.3.1";
 import { Audience, frameInterval, lostMs } from "./audience.mjs";
-import { prepareGwan } from "./gwan.mjs";
+import { prepareGwan } from "./gwan.mjs?v=flow-motion";
+
+import { Interaction } from "./interaction.mjs";
+import { options, mountSettings } from "./motion-controls.mjs";
 
 const $ = id => document.getElementById(id);
 const clock = () => performance.now();
@@ -11,6 +14,9 @@ const panel = $("operator");
 const key = "gogwandaemyeon-human-portrait-v1";
 const gaze = new Gaze();
 const audience = new Audience();
+const motion = new Interaction();
+let simulation = null, autoAt = null, simulated = false, simStage = 0, metrics, candidates = [], frameCount = 0, fps = 0, nextFPS = 0;
+mountSettings($("motion-controls"));
 const controls = ["cameraSelect", "mirror", "priority", "zone", "minWidth", "portraitMode",
   "gazeGain", "gazeSmooth", "gazeHold", "gwanRange", "humanRange", "haunt"];
 const errors = {
@@ -29,7 +35,7 @@ let gwanDraw, portraitMode, responseFrom = null, heldX = null, movedAt = 0, last
 
 function settingNumber(id) {
   const field = $(id);
-  return Math.min(+field.max, Math.max(+field.min, field.valueAsNumber || +field.defaultValue));
+  return Math.min(+field.max, Math.max(+field.min, Number.isFinite(field.valueAsNumber) ? field.valueAsNumber : +field.defaultValue));
 }
 
 function observeGaze(x, now) {
@@ -132,6 +138,7 @@ function stopInput(note = "연결 전") {
   responseFrom = null;
   gaze.reset();
   audience.reset();
+  motion.reset(); simulation = null; simulated = false; autoAt = null; candidates = [];
   $("startCamera").disabled = $("reconnectCamera").disabled = !ready;
   $("cancelCamera").hidden = true;
 }
@@ -180,7 +187,7 @@ async function openCamera() {
     const input = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: { ...(cameraId ? { deviceId: { exact: cameraId } } : {}),
-        width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } },
+        width: { ideal: options.resolution }, height: { ideal: Math.round(options.resolution * 9 / 16) }, frameRate: { ideal: 24, max: 30 } },
     });
     if (active !== token) {
       input.getTracks().forEach(track => track.stop());
@@ -238,7 +245,9 @@ function receive(result, active) {
     result.posed ? "몸통 보조" : "",
   ].filter(Boolean);
   cameraNote = `${video.videoWidth}×${video.videoHeight}` + (limitations.length ? ` · ${limitations.join(" · ")}` : "");
-  const selected = audience.update(dark || old ? [] : result.faces, result.sourceMs);
+  candidates = dark || old ? [] : result.faces.filter(item =>
+    item.score >= options.sensitivity && item.y >= options.roiTop && item.y <= options.roiBottom);
+  const selected = audience.update(candidates, result.sourceMs);
   if (selected) observeGaze($("mirror").checked ? 1 - selected.x : selected.x, result.sourceMs);
 }
 
@@ -275,6 +284,30 @@ function drawPanel(now, position) {
   $("selectionCount").textContent = audience.selections;
   $("gazeValue").textContent = position.toFixed(3);
   $("sampleRate").textContent = mode === "camera" && average ? `${Math.round(frameInterval(average))}ms` : "—";
+  if (metrics) {
+    const person = audience.current;
+    $("motion-status").textContent = [
+      metrics.state, metrics.present ? '관객 입력 있음' : '관객 입력 없음', '거리 ' + metrics.proximity.toFixed(2),
+      '확대 ' + metrics.zoom.toFixed(2), '동공 ' + metrics.x.toFixed(2) + ', ' + metrics.y.toFixed(2),
+      '기울기 ' + metrics.roll.toFixed(1) + '°', metrics.memory,
+      mode === 'camera' ? (workerReady ? '모델 준비' : '모델 대기') + ' · 카메라 ' + fps + ' FPS · 추론 ' +
+        (average ? (1000/frameInterval(average)).toFixed(1) + ' FPS / ' + average.toFixed(0)+'ms' : '—') +
+        (person ? ' · 위치 ' + person.x.toFixed(2)+', '+person.y.toFixed(2)+' · 신뢰도 '+person.score.toFixed(2) : '') : '',
+      gwanDraw?.hasMotion() ? '좌우 영상 준비' : '좌우 영상 대기',
+    ].filter(Boolean).join(' · ');
+  }
+  const preview = $("motion-preview");
+  preview.hidden = !options.debugCamera || mode !== "camera" || video.readyState < 2;
+  if (!preview.hidden) {
+    const ctx=preview.getContext("2d"), w=preview.width, h=preview.height;
+    ctx.save();
+    if ($("mirror").checked) { ctx.translate(w,0); ctx.scale(-1,1); }
+    ctx.drawImage(video,0,0,w,h); ctx.strokeStyle="#86b47c";
+    ctx.strokeRect((1-audience.zone)*w/2,options.roiTop*h,audience.zone*w,(options.roiBottom-options.roiTop)*h);
+    ctx.strokeStyle="#dbc17d";
+    for (const {x,y,w:width,h:height} of candidates) ctx.strokeRect((x-width/2)*w,(y-height/2)*h,width*w,height*h);
+    ctx.restore();
+  }
   const dot = $("aimDot");
   const selected = audience.current;
   dot.hidden = !selected || now - selected.at > lostMs;
@@ -287,18 +320,46 @@ function loop(now) {
   if (mode === "camera" && stream && !document.hidden) {
     if (video.currentTime !== videoTime) {
       videoTime = video.currentTime;
-      frameAt = now;
+      frameAt = now; frameCount++;
+      if (now >= nextFPS) { fps=frameCount; frameCount=0; nextFPS=now+1000; }
     }
     if (now - frameAt > 3200 || busy && now - submittedAt > 3800) {
       fail("카메라 입력이 멈췄습니다. 연결 상태를 확인해 주세요.");
     } else analyze(now);
   }
   const position = gaze.step(now, dt);
-  const shift = position * settingNumber(portraitMode === "gwan" ? "gwanRange" : "humanRange");
-  if (Math.abs(shift - lastShift) > .02 || shift === 0 && lastShift !== 0) {
-    if (portraitMode === "gwan") gwanDraw?.(shift);
-    else for (const eye of eyes) eye.draw(shift);
-    lastShift = shift;
+  if (portraitMode === "gwan" && gwanDraw) {
+    const cfg = {...options, gazeGain:settingNumber("gazeGain"), gazeSmooth:settingNumber("gazeSmooth")};
+    const selected = audience.current;
+    const mirrored = $("mirror").checked;
+    let sample = mode === "camera" && selected ? {
+      at:selected.at, x:mirrored ? 1-selected.x : selected.x, y:selected.y,
+      size:selected.kind === "body" ? Math.min(.35, selected.w * .68) : selected.w,
+      roll:Number.isFinite(selected.roll) ? selected.roll * (mirrored ? -1 : 1) : null,
+    } : null;
+    if (mode === "demo") {
+      if (autoAt !== null) {
+        const t=(now-autoAt)/1000;
+        simulation = t>2 && t<16 ? {x:.5 + .24*Math.sin(t*1.2),y:.5 + .12*Math.sin(t*.8),
+          n:Math.min(.94,(t-2)/6),roll:t>7?Math.sin(t*1.8)*10:0,yaw:t>7?Math.sin(t)*.6:0} : null;
+        if (t>25) autoAt=null;
+      }
+      if (simulation) sample={...simulation,at:now,size:cfg.far+simulation.n*(cfg.near-cfg.far)};
+      else if (!simulated && mouseX !== null) sample={x:mouseX,y:.5,size:cfg.far,at:now};
+    }
+    metrics=motion.step(now,dt,sample,cfg);
+    const stage=$("gwan"), range=settingNumber("gwanRange");
+    stage.dataset.phase=metrics.state;
+    stage.dataset.zoom=metrics.zoom.toFixed(3);
+    stage.style.transform=`translate(${cfg.offsetX}%,${cfg.offsetY}%) scale(${(cfg.baseSize*metrics.zoom).toFixed(4)}) rotate(${metrics.roll.toFixed(3)}deg)`;
+    gwanDraw.pose(metrics.yaw);
+    gwanDraw(metrics.x*range, metrics.y*range*.34, [cfg.leftX,cfg.leftY,cfg.rightX,cfg.rightY]);
+  } else {
+    const shift=position*settingNumber("humanRange");
+    if (Math.abs(shift-lastShift)>.02 || shift===0 && lastShift!==0) {
+      for (const eye of eyes) eye.draw(shift);
+      lastShift=shift;
+    }
   }
   if (now - lastPanel > 200) {
     drawPanel(now, position);
@@ -325,7 +386,32 @@ async function fullscreen() {
     noticeTimer = setTimeout(() => $("notice").hidden = true, 4400);
   }
 }
-const reset = () => { gaze.reset(); audience.reset(); responseFrom = null; };
+const reset = () => { gaze.reset(); audience.reset(); motion.reset(); responseFrom = null; };
+function simMode() {
+  if (!ready) return false;
+  if (mode !== "demo") { stopInput(); mode="demo"; }
+  if (portraitMode !== "gwan") { $("portraitMode").value="gwan"; settings(); }
+  simulated=true; enter(); return true;
+}
+function simRead() {
+  return {x:+$("sim-x").value,y:+$("sim-y").value,n:+$("sim-near").value,
+    roll:+$("sim-roll").value,yaw:+$("sim-yaw").value};
+}
+$("sim-enter").onclick=()=>{ if (simMode()) {autoAt=null; simulation=simRead();} };
+$("sim-leave").onclick=()=>{ if (simMode()) {autoAt=null; simulation=null;} };
+$("sim-reset").onclick=()=>{ if (simMode()) {autoAt=null; simulation=null; simStage=0; reset();} };
+$("sim-auto").onclick=()=>{ if (simMode()) {reset(); autoAt=clock(); showPanel(false);} };
+$("sim-next").onclick=()=>{
+  if (!simMode()) return;
+  autoAt=null; simStage=(simStage+1)%5;
+  simulation=[
+    null,{x:.5,y:.5,n:.13,roll:0,yaw:0},{x:.32,y:.45,n:.85,roll:0,yaw:0},
+    {x:.67,y:.58,n:.87,roll:11,yaw:.5},null
+  ][simStage];
+};
+for(const id of ["x","y","near","roll","yaw"]) $("sim-"+id).oninput=()=>{
+  if (simMode()) {autoAt=null; simulation=simRead();}
+};
 $("startCamera").onclick = $("reconnectCamera").onclick = openCamera;
 $("startDemo").onclick = startDemo;
 $("cancelCamera").onclick = $("stopCamera").onclick = () => {
@@ -373,7 +459,7 @@ try {
   eyes = calibration.eyes.map(eye => new EyeComposite($(`${eye.id}Eye`), portrait, eye, calibration));
   try {
     const original = new Image();
-    original.src = new URL("./assets/gwan_original.png", import.meta.url);
+    original.src = new URL("./assets/gwan-flow-neutral.webp", import.meta.url);
     gwanDraw = await prepareGwan($("gwan"), original);
   } catch (error) {
     for (const id of ["portraitMode", "startPortraitMode"]) $(id).querySelector('[value="gwan"]').disabled = true;
@@ -388,3 +474,4 @@ try {
   welcome(location.protocol === "file:" ? "이 작품을 localhost나 HTTPS 주소에서 열어 주세요." : "영정 파일을 불러오지 못했습니다.");
 }
 requestAnimationFrame(loop);
+if (new URLSearchParams(location.search).has("simulation")) showPanel(true);

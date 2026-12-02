@@ -8,7 +8,7 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="../dokkaebi/style.css?v=2.3.0">
   <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.mjs?v=gwan"></script>
+  <script type="module" src="./app.mjs?v=flow-motion"></script>
 </head>
 <body>
   <main id="exhibition" aria-label="당신을 보는 인물 영정">
@@ -84,6 +84,29 @@
         <label class="check"><input id="haunt" type="checkbox"> 약한 반응 지연과 간헐적인 미세 선행</label>
         <button id="operatorFull">전체화면</button><button id="operatorDemo">마우스로 시연</button>
       </fieldset>
+      <fieldset id="motion-sim">
+        <legend>고관대면 시뮬레이션</legend>
+        <button id="sim-enter">관객 등장</button><button id="sim-leave">관객 퇴장</button>
+        <button id="sim-next">다음 입력</button><button id="sim-auto">전체 자동 시연</button><button id="sim-reset">시뮬레이션 초기화</button>
+        <label>X <input id="sim-x" type="range" min="0" max="1" value=".5" step=".01"></label>
+        <label>Y <input id="sim-y" type="range" min="0" max="1" value=".5" step=".01"></label>
+        <label>접근 <input id="sim-near" type="range" min="0" max="1" value=".4" step=".01"></label>
+        <label>기울기 <input id="sim-roll" type="range" min="-20" max="20" value="0"></label>
+        <label>고개 좌우 <input id="sim-yaw" type="range" min="-1" max="1" value="0" step=".01"></label>
+        <output id="motion-status" role="status"></output>
+      </fieldset>
+      <fieldset>
+        <legend>고관대면 설치</legend>
+        <label>해상도 <select id="motion-resolution"><option>640</option><option>1280</option><option>1920</option></select></label>
+        <label>앵글 <select id="motion-mounting"><option value="eye">눈높이</option><option value="high">하이앵글</option><option value="low">로우앵글</option><option value="custom">사용자 보정</option></select></label>
+        <label><input id="motion-trackEyes" type="checkbox">동공 추적</label>
+        <label><input id="motion-memory" type="checkbox">움직임 기억</label>
+        <label><input id="motion-debugCamera" type="checkbox">카메라 박스 표시</label>
+        <canvas id="motion-preview" width="320" height="180" hidden></canvas>
+        <button id="motion-reset">기본 설정</button><button id="motion-export">프로필 내보내기</button>
+        <label>가져오기 <input id="motion-import" type="file" accept=".json,application/json"></label>
+      </fieldset>
+      <div id="motion-controls"></div>
       <button id="resetGaze">정면으로 초기화 (R)</button>
       <p class="help">D 운영 설정 · F 전체화면 · R 정면 초기화<br>카메라 영상을 저장하거나 전송하지 않습니다.</p>
     </aside>
