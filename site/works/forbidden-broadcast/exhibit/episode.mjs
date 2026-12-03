@@ -19,9 +19,8 @@ export const timing = {
   lead: { value: 5, min: 2, max: 12 },
   ident: { value: 4, min: 3.7, max: 9 },
   notice: { value: 6, min: 4.5, max: 12 },
-  reveal: { value: 5, min: 3, max: 10 },
 };
-export const FINALE = { intrusion: 2, rush: 1, blackout: .82, cooldown: 1.18, silence: .22 };
+export const FINALE = { intrusion: 2, cooldown: 1.18 };
 export const PHOTO_DELAY = 1;
 
 export class Proximity {
@@ -65,21 +64,22 @@ export class Episode {
     this.durations = {};
   }
 
-  update(dt, intensity, present, settings = {}, manual = false, observed = true) {
+  update(dt, intensity, present, settings = {}, manual = false, observed = true, cameraFace = null) {
     this.age += dt;
     const threshold = settings.sensitivity ?? .34;
     if (this.phase === 'normal') {
-      const clear = observed && (!present || intensity < Math.min(.15, threshold * .5));
+      const clear = observed && (cameraFace === null ? !present || intensity < Math.min(.15, threshold * .5) : !present);
       this.leaveTime = clear ? this.leaveTime + dt : 0;
       if (this.leaveTime >= 1) this.armed = true;
       this.armTime = this.armed && observed && present && intensity >= threshold ? this.armTime + dt : 0;
-      if (manual || this.armTime >= .18) this.begin(settings);
+      if (manual || (cameraFace === null ? this.armTime >= .18 : this.armed && observed && cameraFace)) {
+        this.begin(settings, !manual && cameraFace !== null);
+      }
       return;
     }
 
     const next = {
-      lead: 'intrusion', intrusion: 'ident', ident: 'notice', notice: 'reveal',
-      reveal: this.durations.scare ? 'scare' : 'cut', scare: 'cut', cut: 'cooldown',
+      lead: 'intrusion', intrusion: 'ident', ident: 'notice', notice: 'cooldown',
     };
     if (this.age < this.durations[this.phase]) return;
     if (this.phase === 'cooldown') {
@@ -90,14 +90,14 @@ export class Episode {
     this.phase = next[this.phase];
   }
 
-  begin(settings) {
+  begin(settings, camera = false) {
     this.armed = false;
     this.age = 0;
     this.phase = 'lead';
     const durations = Object.fromEntries(Object.entries(timing).map(([name, rule]) => [name, settings[name] ?? rule.value]));
     this.durations = {
-      ...durations, intrusion: FINALE.intrusion,
-      scare: settings.finalScare === false ? 0 : FINALE.rush, cut: FINALE.blackout, cooldown: FINALE.cooldown,
+      ...durations, lead: camera ? 3 - FINALE.intrusion : durations.lead, intrusion: FINALE.intrusion,
+      cooldown: FINALE.cooldown,
     };
   }
 }

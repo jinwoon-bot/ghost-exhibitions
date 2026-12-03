@@ -144,14 +144,7 @@ body{display:grid;place-items:center;font-family:"Malgun Gothic","Apple SD Gothi
 .record-text .small-line{margin-top:2.35cqw;color:#dec3a2;font-size:2.05cqw;min-height:1.8em;letter-spacing:.015em}
 .record-text .typing::after{content:"";display:inline-block;width:.44em;height:.105em;margin-left:.21em;background:currentColor;opacity:.69}
 .notice-footer{position:absolute;inset:auto 7% 7%;margin:0;text-align:center;color:#e3d9c5;font-size:2.05cqw;letter-spacing:.025em;text-shadow:.06em .09em #0a1022}
-.hall-clean{filter:brightness(.98) saturate(.74)}
-.hall-frame{position:absolute;inset:0;transform-origin:51.6% 90%;filter:brightness(1.13) saturate(.76)}
-#hall-head,#hall-impact{opacity:0}
-#hall-impact{filter:saturate(.64) contrast(1.15) brightness(1.13);transform-origin:50% 51%}
-#shock-cut{background:#020302}
 #screen[data-dropout]::after{content:"";position:absolute;inset:0;z-index:11;background:#030303}
-#screen[data-phase=scare] .last-sighting{visibility:hidden}
-#paper{position:absolute;left:48.8%;top:50.3%;width:5.63%;height:10.18%;opacity:.84;mix-blend-mode:multiply;filter:sepia(.17) contrast(.8);transform:rotate(.1deg)}
 #signal{pointer-events:none;image-rendering:auto;opacity:.53}
 .crt{pointer-events:none;z-index:10;background:radial-gradient(ellipse at 45% 38%,#e6faef08 27%,transparent 63%,#03060665 100%);box-shadow:inset 0 0 2.3cqw .45cqw #01020280}
 .crt::after{content:"";position:absolute;inset:0;opacity:var(--scan-alpha,.23);background:repeating-linear-gradient(180deg,#020705 0 1px,transparent 2px 4px)}
@@ -177,7 +170,3 @@ button:disabled{opacity:.5}
 #input{display:block;width:100%;max-height:9.5rem;background:#090a0a;object-fit:contain;margin:.3rem 0}
 #input.mirror{transform:scaleX(-1)}
 @media(prefers-reduced-motion:reduce){.crt::after{opacity:calc(var(--scan-alpha,.23) * .5)}}
-.last-sighting{position:absolute;left:7%;bottom:9%;margin:0;padding:.55em .7em;border-left:2px solid #a89e83;color:#eee9dc;background:#111b;font-size:clamp(12px,2.1cqw,27px);text-shadow:0 1px 3px #111;letter-spacing:.045em}
-.last-sighting span{display:block;margin-bottom:.28em;font-size:.64em;color:#d2cab7;letter-spacing:.1em}
-
-#hall-shadow{position:absolute;left:51.6%;height:2.2%;transform:translate(-50%,-45%);background:radial-gradient(ellipse,#030503d9,transparent 70%)}

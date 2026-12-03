@@ -1,7 +1,7 @@
 import { Camera } from '../src/camera.mjs';
 import { FaceInput } from './detector.mjs';
-import { COPY, FINALE, PHOTO_DELAY, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=broadcast-reboot';
-import { BroadcastAudio } from './audio.mjs?v=broadcast-reboot';
+import { COPY, PHOTO_DELAY, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=notice-only';
+import { BroadcastAudio } from './audio.mjs?v=notice-only';
 import { NewsPicture, SignalPicture, clearPhoto, drawCover, loadImage, webcamPortrait } from './visual.mjs?v=broadcast-reboot';
 import { DistanceReadings, minimumRange, rangeLimit } from './distance.mjs';
 
@@ -15,13 +15,12 @@ const ranges = {
   musicVolume: { value: .55, min: 0, max: 1 },
   effectsVolume: { value: .78, min: 0, max: 1 },
   voiceVolume: { value: .92, min: 0, max: 1 },
-  scareStrength: { value: .78, min: .15, max: 1 },
   noise: { value: .72, min: 0, max: 1 },
   scanlines: { value: .46, min: 0, max: 1 },
   chroma: { value: .35, min: 0, max: 1 },
 };
 const defaults = {
-  near: .37, far: .11, mirror: true, lowLight: true, device: '', finalScare: true,
+  near: .37, far: .11, mirror: true, lowLight: true, device: '',
   analog: true, cabinet: true, pictureStyle: '480',
 };
 const kst = new Intl.DateTimeFormat('ko-KR', {
@@ -31,7 +30,7 @@ const key = 'dongmyeong-missing-exhibit-settings-v1';
 const settings = loadSettings();
 const screen = $('screen'), panel = $('operator'), video = $('input');
 const newsLayer = $('news');
-const portrait = $('portrait'), paper = $('paper');
+const portrait = $('portrait');
 const prox = new Proximity(), episode = new Episode();
 const distance = new DistanceReadings();
 const audio = new BroadcastAudio('assets/news.wav', 'assets/record-announcement.wav');
@@ -87,7 +86,6 @@ function syncSettings() {
     settingInput(name).value = settings[name];
     $(name + '-value').value = name in timing ? settings[name].toFixed(1) + '초' : Math.round(settings[name] * 100) + '%';
   }
-  $('final-scare').checked = settings.finalScare;
   $('mirror').checked = settings.mirror;
   $('low-light').checked = settings.lowLight;
   $('analog').checked = settings.analog;
@@ -123,7 +121,8 @@ const face = new FaceInput(sample => {
 function receive({ candidates, luma: light, now }) {
   if (performance.now() - now > 760) return;
   luma = light;
-  const best = candidates.reduce((maximum, item) => !maximum || item.score > maximum.score ? item : maximum, null);
+  const faces = candidates.filter(item => item.kind === 'face');
+  const best = (faces.length ? faces : candidates).reduce((maximum, item) => !maximum || item.score > maximum.score ? item : maximum, null);
   prox.feed(now, best);
   if (subject && !portraitLocked) {
     const fromPerson = subject.kind === 'person';
@@ -151,7 +150,7 @@ function receive({ candidates, luma: light, now }) {
   }
   latest = { ...best, now };
   distance.feed(now, best.kind, best.score);
-  if (episode.phase === 'normal' && !manual) detectedAt ??= now;
+  if (episode.phase === 'normal' && !manual && best.kind === 'face') detectedAt ??= now;
   if (++receive.count % 12 === 0) status();
 }
 receive.count = 0;
@@ -168,7 +167,6 @@ function clearObservation() {
 
 function clearPortrait() {
   clearPhoto(portrait);
-  clearPhoto(paper);
   portraitLocked = false;
   subject = null;
   delete screen.dataset.portrait;
@@ -187,7 +185,7 @@ function resetEpisode(armed = true) {
     node.textContent = '';
     node.classList.remove('typing');
   }
-  for (const id of ['station-card', 'notice', 'final-shot', 'shock-cut']) scene(id, false);
+  for (const id of ['station-card', 'notice']) scene(id, false);
   screen.dataset.phase = 'normal';
 }
 
@@ -219,9 +217,6 @@ function lockPortrait(now) {
     const photo = portrait.getContext('2d');
     photo.filter = 'grayscale(1) contrast(1.19) brightness(.91)';
     drawCover(photo, image, portrait.width, portrait.height);
-    const held = paper.getContext('2d');
-    held.filter = 'grayscale(1) contrast(.85) brightness(1.10)';
-    drawCover(held, portrait, paper.width, paper.height);
     if (kind === 'audience') clearPhoto(image);
   }
   screen.dataset.portrait = kind;
@@ -439,7 +434,8 @@ function frame(now) {
   const present = manual || (mode === 'demo' && demo > .08) ||
     (mode === 'camera' && cameraWanted && prox.present(now));
   const observed = mode !== 'camera' || (cameraWanted && camera.healthy(now) && now - prox.lastAnalysis < 760);
-  const outcome = episode.update(step, intensity, present, settings, manual, observed);
+  const outcome = episode.update(step, intensity, present, settings, manual, observed,
+    mode === 'camera' ? Boolean(latest?.kind === 'face' && now - latest.now < 370) : null);
   if (outcome) resetEpisode(false);
   const { phase, age, durations } = episode;
   const duration = durations[phase] || 1;
@@ -455,7 +451,7 @@ function frame(now) {
       lastNoticeMs = Math.round(now - detectedAt);
       detectedAt = null;
     }
-    if (phase === 'cut') {
+    if (phase === 'cooldown') {
       manual = false;
       clearPortrait();
     }
@@ -472,8 +468,6 @@ function frame(now) {
   }
   scene('station-card', phase === 'ident');
   scene('notice', phase === 'notice');
-  scene('final-shot', phase === 'reveal' || phase === 'scare');
-  scene('shock-cut', phase === 'cut');
   const interrupted = phase === 'intrusion' && age >= .42 && age < .58;
   screen.toggleAttribute('data-dropout', interrupted);
   trackVerticalSync(now / 1000, phase === 'intrusion' ? age : -1);
@@ -481,15 +475,10 @@ function frame(now) {
     if (age >= PHOTO_DELAY) lockPortrait(now);
     type(age, duration);
   }
-  if (phase === 'reveal' || phase === 'scare') {
-    renderHall(phase, age, duration);
-  }
   const burst = phase === 'intrusion' ? (.65 + .35 * (1 - progress)) * (interrupted ? 0 : 1)
-    : phase === 'scare' ? settings.scareStrength * (1 - smooth(.15, .70, age)) * .60
     : phase === 'cut' && age < .14 ? (1 - age / .14) * .13 : 0;
-  const stress = phase === 'reveal' ? .27 + .37 * progress
-    : phase === 'ident' || phase === 'notice' ? .17 : 0;
-  signal.draw(now, stress, phase === 'reveal' ? progress : 0, reduced.matches, burst, phase, settings.noise);
+  const stress = phase === 'ident' || phase === 'notice' ? .17 : 0;
+  signal.draw(now, stress, 0, reduced.matches, burst, phase, settings.noise);
   if (phase !== soundPhase || now - lastAudio >= 52) {
     soundPhase = phase;
     lastAudio = now;
@@ -500,30 +489,6 @@ function frame(now) {
     lastStatus = now;
     status();
   }
-}
-
-function renderHall(phase, age, duration) {
-  const stage = $('apparition');
-  const rush = phase === 'scare';
-  const scale = settings.scareStrength;
-  const near = rush ? smooth(.025, .62, age) : 0;
-  const movement = rush ? 1 : smooth(.36, .90, age / duration);
-  const bodyScale = .41 + .31 * movement + near * (.68 + .17 * scale);
-  const x = reduced.matches ? 0 : Math.sin(age * (rush ? 29 : 9.2)) * (rush ? (1 - near) * 1.3 * scale : .32 * movement);
-  const y = -19.6 + movement * 12 + near * 17;
-  const lift = rush ? 1 : smooth(duration - 1.12, duration - .40, age);
-  const close = rush ? smooth(.28, .57, age) : 0;
-  const jolt = reduced.matches ? 0 : Math.sin(age * 39) * (1 - smooth(.32, .68, age)) * scale;
-  stage.style.transform = `translate(${x.toFixed(2)}%, ${y.toFixed(2)}%) scale(${bodyScale.toFixed(3)})`;
-  stage.style.opacity = (1 - close).toFixed(3);
-  const shadow = $('hall-shadow');
-  shadow.style.top = (89.8 + y).toFixed(2) + '%';
-  shadow.style.width = (16 * bodyScale).toFixed(2) + '%';
-  shadow.style.opacity = (.73 * (1 - close)).toFixed(3);
-  $('hall-head').style.opacity = lift.toFixed(3);
-  $('hall-impact').style.opacity = close.toFixed(3);
-  $('hall-impact').style.transform = rush
-    ? `translateX(${jolt.toFixed(2)}%) scale(${(1 + (.095 + scale * .10) * near).toFixed(3)})` : '';
 }
 
 function operator() {
@@ -589,7 +554,6 @@ $('device').onchange = e => { settings.device = e.target.value; save(); if (mode
 for (const name of Object.keys(ranges)) {
   settingInput(name).oninput = e => { settings[name] = Number(e.target.value); save(); };
 }
-$('final-scare').onchange = e => { settings.finalScare = e.target.checked; save(); };
 $('settings-reset').onclick = () => {
   const changedDevice = settings.device !== defaults.device;
   for (const [name, rule] of Object.entries(ranges)) settings[name] = rule.value;
@@ -708,8 +672,7 @@ Promise.all([
     if (!response.ok) throw Error('뉴스 편성 파일을 찾을 수 없습니다.');
     return response.json();
   }),
-  ...['campus', 'hall-day', 'hall-night'].map(name => loadImage('assets/' + name + '.jpg')),
-  ...['hall-close', 'hall-clean', 'hall-body', 'hall-head'].map(name => loadImage('assets/' + name + '.webp')),
+  ...['campus', 'hall-day'].map(name => loadImage('assets/' + name + '.jpg')),
 ]).then(([anchor, sample, rundown]) => {
   news = new NewsPicture($('anchor'), anchor);
   defaultPhoto = fallback = sample;

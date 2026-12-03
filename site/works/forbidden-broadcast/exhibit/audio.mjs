@@ -1,4 +1,4 @@
-import { FINALE, PHOTO_DELAY } from './episode.mjs?v=broadcast-reboot';
+import { PHOTO_DELAY } from './episode.mjs?v=notice-only';
 
 const ramp = (param, now, value, seconds = .025) => param.setTargetAtTime(value, now, seconds);
 const read = async url => {
@@ -182,7 +182,7 @@ export class BroadcastAudio {
     this.track(source, duration + .42, at, band, amp);
   }
 
-  cues(phase, duration, strength) {
+  cues(phase, duration) {
     this.cancelCues();
     const now = this.context.currentTime;
     if (phase === 'intrusion') {
@@ -208,26 +208,6 @@ export class BroadcastAudio {
         this.tone(at + .17, .21, 70, 46, .13, 'triangle');
       }
     }
-    if (phase === 'reveal') {
-      const span = duration - FINALE.silence - .08;
-      this.texture(now + span * .09, span * .17, 390, 730, 2, .11, .23);
-      this.texture(now + span * .24, span * .21, 540, 970, 4, .12, .37);
-      this.texture(now + span * .58, span * .30, 870, 530, 4.5, .19, .21);
-      const footsteps = [.39, .64, .79, .91];
-      for (const [i, fraction] of footsteps.entries()) {
-        const at = now + span * fraction;
-        this.tone(at, .20, 112 - i * 7, 50, .095 + .025 * i, 'triangle');
-        this.texture(at, .16, 960 + i * 145, 340, 1.3, .08 + .025 * i);
-      }
-    }
-    if (phase === 'scare') {
-      this.texture(now, .53, 470, 1750, 4.7, .50 * strength, .057);
-      this.texture(now + .015, .24, 1230, 2010, 6.6, .27 * strength, .035);
-      this.tone(now, .48, 120, 40, .51 * strength, 'triangle');
-      this.tone(now + .013, .25, 730, 510, .16 * strength, 'triangle');
-      this.texture(now, .11, 4220, 1240, .9, .24 * strength, .011);
-    }
-    if (phase === 'cut') this.texture(now, .15, 1240, 620, 2.5, .045);
   }
 
   bumper(at) {
@@ -241,15 +221,14 @@ export class BroadcastAudio {
     const live = this.enabled && this.context.state === 'running';
     const now = this.context.currentTime;
     if (this.phase !== phase) {
-      if (live) this.cues(phase, duration, .35 + .65 * settings.scareStrength);
+      if (live) this.cues(phase, duration);
       else this.cancelCues();
       this.phase = phase;
     }
     const news = ['normal', 'lead', 'cooldown'].includes(phase);
     const slow = phase === 'lead' && age >= duration - 1;
     this.setRate(slow ? .84 : 1, now);
-    const floor = phase === 'ident' ? .065 : phase === 'notice' && age < duration - .3 ? .064
-      : phase === 'reveal' && age < duration - FINALE.silence ? .024 + age / duration * .047 : 0;
+    const floor = phase === 'ident' ? .065 : phase === 'notice' && age < duration - .3 ? .064 : 0;
     const intro = news && programTime < 1.8;
     if (live && intro && !this.intro) this.bumper(now);
     this.intro = intro;

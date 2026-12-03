@@ -9,7 +9,7 @@ function advance(episode, seconds, intensity, present, settings, observed = true
   }
 }
 
-test('near approach keeps the normal news for five seconds and resolves all seven beats in 25 seconds', () => {
+test('near approach keeps the normal news for five seconds and returns to normal after the notice', () => {
   const episode = new Episode();
   advance(episode, 35, .18, true);
   assert.equal(episode.phase, 'normal');
@@ -22,8 +22,7 @@ test('near approach keeps the normal news for five seconds and resolves all seve
     if (episode.phase !== previous) changes.push([episode.phase, (i + 1) * dt]);
   }
   const expected = [
-    ['intrusion', 5], ['ident', 7], ['notice', 11], ['reveal', 17],
-    ['scare', 22], ['cut', 23], ['cooldown', 23.82], ['normal', 25],
+    ['intrusion', 5], ['ident', 7], ['notice', 11], ['cooldown', 17], ['normal', 18.18],
   ];
   assert.deepEqual(changes.map(([phase]) => phase), expected.map(([phase]) => phase));
   for (let i = 0; i < expected.length; i++) {
@@ -52,9 +51,9 @@ test('one active episode survives tracking loss and an occupying visitor cannot 
   assert.equal(episode.phase, 'lead');
 });
 
-test('operator times are frozen when a cycle begins, and disabled finale skips the rush', () => {
+test('operator times are frozen when a cycle begins, and legacy settings cannot restore the rush', () => {
   const episode = new Episode();
-  const settings = { finalScare: false, lead: 2, ident: 3.7, notice: 4.5, reveal: 3 };
+  const settings = { lead: 2, ident: 3.7, notice: 4.5 };
   episode.update(dt, 0, false, settings, true);
   const phases = [];
   for (let i = 0; i < 2200; i++) {
@@ -62,7 +61,29 @@ test('operator times are frozen when a cycle begins, and disabled finale skips t
     episode.update(dt, 0, false, { ...settings, finalScare: true, lead: 12 });
     if (episode.phase !== previous) phases.push(episode.phase);
   }
-  assert.deepEqual(phases, ['intrusion', 'ident', 'notice', 'reveal', 'cut', 'cooldown', 'normal']);
+  assert.deepEqual(phases, ['intrusion', 'ident', 'notice', 'cooldown', 'normal']);
   assert.equal(PHOTO_DELAY, 1);
   assert.ok(COPY.at(-1).at + COPY.at(-1).span < 1);
+});
+
+test('camera requires a face, shows the center ident after three seconds, and rearms after departure', () => {
+  const episode = new Episode();
+  const step = (seconds, present, face) => {
+    for (let i = 0; i < Math.round(seconds / dt); i++) {
+      episode.update(dt, .1, present, { lead: 12, finalScare: true }, false, true, face);
+    }
+  };
+  step(5, true, false);
+  assert.equal(episode.phase, 'normal');
+  step(.01, true, true);
+  step(2.98, true, true);
+  assert.equal(episode.phase, 'intrusion');
+  step(.04, true, true);
+  assert.equal(episode.phase, 'ident');
+  step(20, true, true);
+  assert.equal(episode.phase, 'normal');
+  assert.equal(episode.armed, false);
+  step(1.1, false, false);
+  step(3.05, true, true);
+  assert.equal(episode.phase, 'ident');
 });

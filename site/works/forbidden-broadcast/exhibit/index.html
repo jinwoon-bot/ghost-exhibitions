@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>금지된 방송 · 실종 접수</title>
-  <link rel="stylesheet" href="style.css?v=archive-titles">
+  <link rel="stylesheet" href="style.css?v=notice-only">
 </head>
 <body>
   <div id="television" class="television">
@@ -49,18 +49,6 @@
       </div>
       <p class="notice-footer">지역 실종안내 자료 · 전시용 재구성</p>
     </section>
-    <section id="final-shot" class="layer scene" aria-label="야간 복도" aria-hidden="true">
-      <img class="feed hall-clean" src="assets/hall-clean.webp" alt="">
-      <div id="hall-shadow" aria-hidden="true"></div>
-      <div id="apparition" class="hall-frame">
-        <img class="feed" src="assets/hall-body.webp" alt="">
-        <img id="hall-head" class="feed" src="assets/hall-head.webp" alt="">
-        <canvas id="paper" width="94" height="124"></canvas>
-      </div>
-      <img id="hall-impact" class="feed" src="assets/hall-close.webp" alt="">
-      <p class="last-sighting"><span>CCTV 04</span>기록관 복도</p>
-    </section>
-    <section id="shock-cut" class="layer scene" aria-label="신호 단절" aria-hidden="true"></section>
     </div>
     <canvas id="signal" class="layer" width="240" height="180" aria-hidden="true"></canvas>
     <div class="crt layer" aria-hidden="true"></div>
@@ -111,12 +99,9 @@
       </section>
       <section>
         <h3>장면 연출</h3>
-        <label>정상 뉴스 유지 <input id="lead" type="range" min="2" max="12" step=".1"><output id="lead-value"></output></label>
+        <label>수동·시연 뉴스 유지 <input id="lead" type="range" min="2" max="12" step=".1"><output id="lead-value"></output></label>
         <label>실종기록센터 <input id="ident" type="range" min="3.7" max="9" step=".1"><output id="ident-value"></output></label>
         <label>실종자 기록 <input id="setting-notice" type="range" min="4.5" max="12" step=".1"><output id="notice-value"></output></label>
-        <label>복도 장면 <input id="reveal" type="range" min="3" max="10" step=".1"><output id="reveal-value"></output></label>
-        <label><input id="final-scare" type="checkbox"> 최종 돌진 사용</label>
-        <label>최종 공포 강도 <input id="scareStrength" type="range" min=".15" max="1" step=".01"><output id="scareStrength-value"></output></label>
         <label>신호 간섭 <input id="noise" type="range" min="0" max="1" step=".01"><output id="noise-value"></output></label>
       </section>
       <section>
@@ -146,6 +131,6 @@
       </section>
     </div>
   </dialog>
-  <script type="module" src="app.mjs?v=vertical-sync"></script>
+  <script type="module" src="app.mjs?v=notice-only"></script>
 </body>
 </html>
