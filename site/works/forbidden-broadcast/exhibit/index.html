@@ -4,13 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>금지된 방송 · 실종 접수</title>
-  <link rel="stylesheet" href="style.css?v=broadcast-reboot">
+  <link rel="stylesheet" href="style.css?v=archive-titles">
 </head>
 <body>
+  <div id="television" class="television">
+  <div class="tube-surround">
   <main id="screen" aria-label="동명 지역방송 화면">
+    <div class="broadcast-picture">
     <section id="news" class="layer" aria-label="평상시 뉴스">
       <canvas id="anchor" width="960" height="720"></canvas>
-      <div class="station"><b>동명</b><span>저녁 뉴스</span></div>
+      <div class="station"><b>동명</b><span>저녁뉴스</span></div>
       <div id="clock" class="clock"></div>
       <div class="lower"><b>지역</b><span id="headline">생활 소식</span></div>
     </section>
@@ -58,10 +61,18 @@
       <p class="last-sighting"><span>CCTV 04</span>기록관 복도</p>
     </section>
     <section id="shock-cut" class="layer scene" aria-label="신호 단절" aria-hidden="true"></section>
+    </div>
     <canvas id="signal" class="layer" width="240" height="180" aria-hidden="true"></canvas>
     <div class="crt layer" aria-hidden="true"></div>
     <p id="fault" hidden></p>
   </main>
+  </div>
+  <aside class="receiver" aria-label="텔레비전 조작부">
+    <div class="receiver-mark" aria-hidden="true"><b>동명전자</b><span>COLOR TELEVISION</span></div>
+    <button id="open-operator" class="channel-dial" aria-label="운영실 열기" aria-haspopup="dialog" aria-controls="operator"><span aria-hidden="true">04</span></button>
+    <div class="speaker-grille" aria-hidden="true"></div>
+  </aside>
+  </div>
   <dialog id="operator">
     <form method="dialog" class="operator-header">
       <h2>금지된 방송 · 운영실</h2><button value="close">닫기</button>
@@ -106,7 +117,15 @@
         <label>복도 장면 <input id="reveal" type="range" min="3" max="10" step=".1"><output id="reveal-value"></output></label>
         <label><input id="final-scare" type="checkbox"> 최종 돌진 사용</label>
         <label>최종 공포 강도 <input id="scareStrength" type="range" min=".15" max="1" step=".01"><output id="scareStrength-value"></output></label>
-        <label>화면 노이즈 <input id="noise" type="range" min="0" max="1" step=".01"><output id="noise-value"></output></label>
+        <label>신호 간섭 <input id="noise" type="range" min="0" max="1" step=".01"><output id="noise-value"></output></label>
+      </section>
+      <section>
+        <h3>브라운관 화면</h3>
+        <label><input id="cabinet" type="checkbox"> TV 외함 표시</label>
+        <label><input id="analog" type="checkbox"> 아날로그 질감 사용</label>
+        <label>주사선 <input id="scanlines" type="range" min="0" max="1" step=".01"><output id="scanlines-value"></output></label>
+        <label>색 번짐 <input id="chroma" type="range" min="0" max="1" step=".01"><output id="chroma-value"></output></label>
+        <label>화면 윤곽 <select id="picture-style"><option value="480">480p풍</option><option value="sharp">선명</option></select></label>
       </section>
       <section>
         <h3>음향</h3>
@@ -127,6 +146,6 @@
       </section>
     </div>
   </dialog>
-  <script type="module" src="app.mjs?v=broadcast-reboot"></script>
+  <script type="module" src="app.mjs?v=vertical-sync"></script>
 </body>
 </html>
