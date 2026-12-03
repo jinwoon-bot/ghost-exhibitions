@@ -1,7 +1,7 @@
 import { EyeComposite } from "../dokkaebi/lib/eye-composite.mjs?v=scene-polish";
 import { Gaze } from "../dokkaebi/lib/gaze.js?v=2.3.1";
 import { Audience, frameInterval, lostMs } from "./audience.mjs";
-import { prepareGwan } from "./gwan.mjs?v=unified-gaze";
+import { prepareGwan } from "./gwan.mjs?v=smooth-portrait";
 
 import { Interaction } from "./interaction.mjs";
 import { options, mountSettings } from "./motion-controls.mjs";
