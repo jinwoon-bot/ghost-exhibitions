@@ -424,3 +424,16 @@ test('a tracked exit releases after a stable empty view with moderate reference 
   hold(15,[],shifted);
   assert.equal(monitor.release(),true);
 });
+
+test('a fast exit releases after sustained empty evidence close to the reference',()=>{
+  const {monitor,hold}=simulation();
+  const shifted=Uint8Array.from(empty,(value,i)=>i%SAMPLE_W<2 || (i%SAMPLE_W===2 && i<8*SAMPLE_W)?value+28:value);
+  hold(25);
+  hold(15,[pose('seated')],visitor);
+  monitor.lock();
+  const pending=hold(35,[],shifted);
+  assert.ok(pending.foreground>=.085 && pending.foreground<.12);
+  assert.equal(monitor.release(),false);
+  hold(20,[],shifted);
+  assert.equal(monitor.release(),true);
+});

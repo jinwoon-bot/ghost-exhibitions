@@ -251,17 +251,18 @@ export class SeatingMonitor {
         this.empty ??= Array.from(pixels);
       }
     }
-    // An observed exit can tolerate a modest mismatch with the older empty-chair image.
-    // A missing pose alone never unlocks a shot.
-    const trackedExit = Boolean(this.exitPath?.outside && !active.length);
-    const relaxedExit = trackedExit && foreground !== null && foreground >= .085 && foreground < .24;
+    // A fast exit can outrun pose tracking. Require prior occupancy evidence,
+    // no detected person, and a closer match to the empty reference in that case.
+    const trackedExit = Boolean(this.exitPath?.outside);
+    const relaxedExit = !active.length && foreground !== null && foreground >= .085 &&
+      foreground < (trackedExit ? .24 : .12);
     const clearChair = this.departureEvidence && !inChair && calm && foreground !== null &&
       (foreground < .085 || relaxedExit);
     if (this.relaxedExit !== relaxedExit) this.emptyAt = null;
     this.relaxedExit = relaxedExit;
     this.emptyAt = this.locked && clearChair ? this.emptyAt ?? at : null;
     const emptyMs = this.emptyAt === null ? 0 : at-this.emptyAt;
-    if (this.locked && emptyMs >= Math.max(cfg.exitHold, relaxedExit ? 4 : 0)*1000) this.departed = true;
+    if (this.locked && emptyMs >= Math.max(cfg.exitHold, relaxedExit ? (trackedExit ? 4 : 5) : 0)*1000) this.departed = true;
 
     this.previous = {at,pixels};
     const status = this.locked ? 'locked' : this.confirmed ? 'confirmed' : this.candidateAt !== null ? 'candidate' : primary ? 'approach' : active.length ? 'person' : 'empty';
