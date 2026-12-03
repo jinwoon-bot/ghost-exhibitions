@@ -17,12 +17,20 @@ const ranges = {
   voiceVolume: { value: .92, min: 0, max: 1 },
   scareStrength: { value: .78, min: .15, max: 1 },
   noise: { value: .72, min: 0, max: 1 },
+  scanlines: { value: .46, min: 0, max: 1 },
+  chroma: { value: .35, min: 0, max: 1 },
 };
-const defaults = { near: .37, far: .11, mirror: true, lowLight: true, device: '', finalScare: true };
-const kst = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const defaults = {
+  near: .37, far: .11, mirror: true, lowLight: true, device: '', finalScare: true,
+  analog: true, cabinet: true, pictureStyle: '480',
+};
+const kst = new Intl.DateTimeFormat('ko-KR', {
+  timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
 const key = 'dongmyeong-missing-exhibit-settings-v1';
 const settings = loadSettings();
 const screen = $('screen'), panel = $('operator'), video = $('input');
+const newsLayer = $('news');
 const portrait = $('portrait'), paper = $('paper');
 const prox = new Proximity(), episode = new Episode();
 const distance = new DistanceReadings();
@@ -56,6 +64,9 @@ function loadSettings() {
     ...Object.fromEntries(Object.entries(ranges).map(([name, rule]) =>
       [name, number(data[name], rule.value, rule.min, rule.max)])),
     finalScare: typeof data.finalScare === 'boolean' ? data.finalScare : true,
+    analog: typeof data.analog === 'boolean' ? data.analog : defaults.analog,
+    cabinet: typeof data.cabinet === 'boolean' ? data.cabinet : defaults.cabinet,
+    pictureStyle: data.pictureStyle === 'sharp' ? 'sharp' : defaults.pictureStyle,
     device: typeof data.device === 'string' ? data.device : '',
   };
 }
@@ -79,6 +90,16 @@ function syncSettings() {
   $('final-scare').checked = settings.finalScare;
   $('mirror').checked = settings.mirror;
   $('low-light').checked = settings.lowLight;
+  $('analog').checked = settings.analog;
+  $('cabinet').checked = settings.cabinet;
+  $('picture-style').value = settings.pictureStyle;
+  $('television').dataset.cabinet = settings.cabinet ? 'on' : 'off';
+  screen.dataset.analog = settings.analog ? 'on' : 'off';
+  screen.dataset.pictureStyle = settings.pictureStyle;
+  screen.style.setProperty('--scan-alpha', settings.scanlines * .51);
+  screen.style.setProperty('--chroma-offset', settings.chroma * .20 + 'cqw');
+  screen.style.setProperty('--chroma-alpha', settings.chroma * .7);
+  $('scanlines').disabled = $('chroma').disabled = $('picture-style').disabled = !settings.analog;
   video.classList.toggle('mirror', settings.mirror);
 }
 
@@ -358,9 +379,28 @@ function setHeadline(time, now) {
     $('headline').textContent = program.stories[index]?.headline || program.stories[0].headline;
   }
   if (now >= nextClock) {
-    $('clock').textContent = kst.format(new Date());
-    nextClock = now + 950;
+    const wallTime = Date.now();
+    $('clock').textContent = kst.format(wallTime);
+    nextClock = now + 1000 - wallTime % 1000;
   }
+}
+
+function trackVerticalSync(time, intrusionAge) {
+  let transform = '';
+  if (settings.analog && !reduced.matches) {
+    // Discrete video fields give the slip a stepped motion, with quiet intervals.
+    const field = Math.floor(time * 30) / 30;
+    const cadence = (field + .21 * Math.sin(field * .61)) % 3.1;
+    const tremor = Math.sin(field * 29) * .15;
+    const slip = Math.sin(cadence * 30) * (1 - smooth(.08, .48, cadence)) * .78;
+    const disruption = intrusionAge < 0 ? 0
+      : Math.sin(intrusionAge * 26) * (1 - smooth(.08, 1.26, intrusionAge)) * 3.9;
+    const offset = tremor + slip + disruption;
+    // Overscan covers the tube edge as the programme and its captions move together.
+    const overscan = 1.022 + (intrusionAge < 0 ? 0 : .083 * (1 - smooth(.09, 1.28, intrusionAge)));
+    transform = `translateY(${offset.toFixed(3)}%) scale(${overscan.toFixed(4)})`;
+  }
+  if (newsLayer.style.transform !== transform) newsLayer.style.transform = transform;
 }
 
 function syncFilm(time) {
@@ -436,9 +476,7 @@ function frame(now) {
   scene('shock-cut', phase === 'cut');
   const interrupted = phase === 'intrusion' && age >= .42 && age < .58;
   screen.toggleAttribute('data-dropout', interrupted);
-  const roll = phase === 'intrusion' && !reduced.matches
-    ? (age < .42 ? Math.sin(age * 17) * (1 - age) * 10 : age < 1.45 ? 6 * (1 - progress) : 0) : 0;
-  $('news').style.transform = roll ? `translateX(${roll}%) scale(1.04)` : '';
+  trackVerticalSync(now / 1000, phase === 'intrusion' ? age : -1);
   if (phase === 'notice') {
     if (age >= PHOTO_DELAY) lockPortrait(now);
     type(age, duration);
@@ -534,6 +572,10 @@ $('reset').onclick = () => {
 $('sound-toggle').onclick = toggleAudio;
 $('fullscreen').onclick = full;
 $('mirror').onchange = e => { settings.mirror = e.target.checked; save(); };
+$('open-operator').onclick = operator;
+$('analog').onchange = e => { settings.analog = e.target.checked; save(); };
+$('cabinet').onchange = e => { settings.cabinet = e.target.checked; save(); };
+$('picture-style').onchange = e => { settings.pictureStyle = e.target.value; save(); };
 $('allow-face').onchange = () => {
   if (screen.dataset.portrait === 'audience') {
     clearPortrait();
