@@ -74,6 +74,7 @@
     "description": "동명대 공익방송을 보다가 다가서면, 익숙한 얼굴이 실종 공지에 나타납니다.",
     "input": "웹캠 · 상대 거리",
     "entry": "works/forbidden-broadcast/exhibit/index.html",
+    "backup": "works/forbidden-broadcast/exhibit/?camera=1&variant=portrait-echo",
     "cameraSetup": true,
     "extra": "media/news-loop-v2.mp4",
     "legacy": "works/forbidden-broadcast/index.html"

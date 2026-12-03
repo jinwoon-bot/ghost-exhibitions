@@ -16,6 +16,11 @@ function draw(){
   link.href=directWorkUrl(e)??'#'+encodeURIComponent(e.id);
   link.setAttribute('aria-label',e.title+' '+label);
   actions.append(link);
+  if(e.backup){
+   const backup=element('a','extra','비상용 · 움직이는 실종 사진');
+   backup.href=new URL(e.backup,document.baseURI).href;
+   actions.append(backup);
+  }
   if(e.extra){
    const label=e.extraLabel??(e.id==='wedding'?'귀신 동작만 보기':e.id==='ghost-phone'?'전체 음원 듣기':'옛 뉴스 소스 보기');
    const extra=element('a','extra',label);

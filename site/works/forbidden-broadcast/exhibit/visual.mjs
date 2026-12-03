@@ -150,15 +150,14 @@ export class SignalPicture {
   }
 }
 
-export function webcamPortrait(video, box, mirror, luma) {
-  const frame = new OffscreenCanvas(360, 450);
+export function webcamPortrait(video, box, mirror, luma, frame = new OffscreenCanvas(360, 450)) {
   const ctx = frame.getContext('2d', { alpha: false });
   const { videoWidth: w, videoHeight: h } = video;
   const ih = Math.min(h, Math.max(box.h * h * 1.63, box.w * w * 1.74 / .8));
   const iw = ih * .8;
   const x = clamp(box.x * w - iw * .5, 0, w - iw);
   const y = clamp(box.y * h - ih * .48, 0, h - ih);
-  if (mirror) { ctx.translate(frame.width, 0); ctx.scale(-1, 1); }
+  ctx.setTransform(mirror ? -1 : 1, 0, 0, 1, mirror ? frame.width : 0, 0);
   const lift = Math.min(1.76, Math.max(1, 87 / Math.max(luma, 28)));
   ctx.filter = 'brightness(' + lift + ') contrast(1.08) saturate(.72)';
   ctx.drawImage(video, x, y, iw, ih, 0, 0, frame.width, frame.height);

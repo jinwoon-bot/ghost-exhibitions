@@ -2,12 +2,13 @@ import { Camera } from '../src/camera.mjs';
 import { FaceInput } from './detector.mjs';
 import { COPY, PHOTO_DELAY, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=notice-only';
 import { BroadcastAudio } from './audio.mjs?v=notice-only';
-import { NewsPicture, SignalPicture, clearPhoto, drawCover, loadImage, webcamPortrait } from './visual.mjs?v=broadcast-reboot';
+import { NewsPicture, SignalPicture, clearPhoto, drawCover, loadImage, webcamPortrait } from './visual.mjs?v=portrait-echo';
 import { DistanceReadings, minimumRange, rangeLimit } from './distance.mjs';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const cameraSetup = params.get('camera') === '1';
+const portraitEcho = params.get('variant') === 'portrait-echo';
 const ranges = {
   ...timing,
   sensitivity: { value: .34, min: .12, max: .82 },
@@ -31,6 +32,8 @@ const settings = loadSettings();
 const screen = $('screen'), panel = $('operator'), video = $('input');
 const newsLayer = $('news');
 const portrait = $('portrait');
+const echoFrames = [];
+let echoBox = null, echoStarted = null;
 const prox = new Proximity(), episode = new Episode();
 const distance = new DistanceReadings();
 const audio = new BroadcastAudio('assets/news.wav', 'assets/record-announcement.wav');
@@ -165,7 +168,14 @@ function clearObservation() {
   prox.lastSeen = prox.lastAnalysis = -Infinity;
 }
 
+function clearEcho() {
+  for (const { image } of echoFrames) clearPhoto(image);
+  echoFrames.length = 0;
+  echoBox = echoStarted = null;
+}
+
 function clearPortrait() {
+  clearEcho();
   clearPhoto(portrait);
   portraitLocked = false;
   subject = null;
@@ -209,6 +219,7 @@ function lockPortrait(now) {
       try {
         image = webcamPortrait(video, subject, settings.mirror, settings.lowLight ? luma : 95);
         kind = 'audience';
+        if (portraitEcho) echoBox = { ...subject };
       } catch {}
     }
   }
@@ -222,6 +233,33 @@ function lockPortrait(now) {
   screen.dataset.portrait = kind;
   $('photo-status').textContent = kind === 'unverified' ? '사진 미확인' : '';
   $('photo-label').textContent = kind === 'fallback' ? '대체 자료 사진' : '접수 사진';
+}
+
+function playPortraitEcho(now, age) {
+  if (!echoBox) return;
+  if (echoStarted === null && age < 3) {
+    const sameArea = latest?.kind === 'face' && now - latest.now < 335 &&
+      Math.hypot(latest.x - echoBox.x, latest.y - echoBox.y) < Math.max(.07, echoBox.w * .55);
+    if (!sameArea || !camera.healthy(now) || now - (echoFrames.at(-1)?.at ?? -Infinity) < 83) return;
+    const expired = echoFrames.length >= 12 ? echoFrames.shift().image : new OffscreenCanvas(144, 180);
+    try {
+      webcamPortrait(video, echoBox, settings.mirror, settings.lowLight ? (luma ?? 95) : 95, expired);
+      echoFrames.push({ at: now, image: expired });
+    } catch { clearPhoto(expired); clearEcho(); }
+    return;
+  }
+  if (echoStarted === null) {
+    const span = echoFrames.length ? echoFrames.at(-1).at - echoFrames[0].at : 0;
+    if (span < 650 || now - echoFrames.at(-1).at > 250) { clearEcho(); return; }
+    echoStarted = now;
+    $('photo-label').textContent = '마지막 목격: 이 화면 앞';
+  }
+  const target = echoFrames[0].at + now - echoStarted;
+  const snapshot = echoFrames.findLast(entry => entry.at <= target);
+  const photo = portrait.getContext('2d');
+  photo.filter = 'grayscale(1) contrast(1.19) brightness(.91)';
+  drawCover(photo, snapshot.image, portrait.width, portrait.height);
+  if (target >= echoFrames.at(-1).at) clearEcho();
 }
 
 function type(t, duration) {
@@ -473,6 +511,7 @@ function frame(now) {
   trackVerticalSync(now / 1000, phase === 'intrusion' ? age : -1);
   if (phase === 'notice') {
     if (age >= PHOTO_DELAY) lockPortrait(now);
+    playPortraitEcho(now, age);
     type(age, duration);
   }
   const burst = phase === 'intrusion' ? (.65 + .35 * (1 - progress)) * (interrupted ? 0 : 1)
