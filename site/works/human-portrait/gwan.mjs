@@ -1,77 +1,131 @@
+import { sourceX } from "../dokkaebi/lib/eye-composite.mjs?v=scene-polish";
+
 const eyes = [
-  { x:752, y:433, path:'M703 416 C725 408 765 411 797 435 L808 455 C784 462 734 458 715 444 Z' },
-  { x:933, y:433, path:'M884 448 C903 417 949 410 982 414 C983 434 965 448 939 455 C921 458 897 459 884 461 Z' },
+  { x:753, y:434, path:'M703 416 C725 408 765 411 797 435 L808 455 C784 462 734 458 715 444 Z' },
+  { x:933, y:434, path:'M884 448 C903 417 949 410 982 414 C983 434 965 448 939 455 C921 458 897 459 884 461 Z' },
 ];
+
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+const quarterPixel = value => Math.round(value * 4) / 4;
+const taper = value => value * value * (3 - 2 * value);
+
+function prepareEye(ctx, {x, y, path}) {
+  const width = 116, height = 60;
+  const left = x - width / 2, top = y - height / 2;
+  const original = ctx.getImageData(left, top, width, height);
+  const warped = ctx.createImageData(width, height);
+  const maskCanvas = document.createElement('canvas');
+  maskCanvas.width = width;
+  maskCanvas.height = height;
+  const maskContext = maskCanvas.getContext('2d');
+  maskContext.translate(-left, -top);
+  maskContext.fill(new Path2D(path));
+  const mask = maskContext.getImageData(0, 0, width, height).data;
+  const bounds = (count, steps, stride, offset) => Array.from({length:count}, (_, index) => {
+    let first = 0, last = steps - 1;
+    const alpha = i => mask[(index * offset + i * stride) * 4 + 3];
+    while (first < last && alpha(first) < 128) first++;
+    while (last > first && alpha(last) < 128) last--;
+    return [first, last];
+  });
+  const rows = bounds(height, width, 1, width);
+  const columns = bounds(width, height, width, 1);
+  const cx = x - left, cy = y - top;
+
+  // Warp the original eye within its aperture so the aperture edge and the carved lids stay fixed.
+  return (dx, dy) => {
+    if (dx === 0 && dy === 0) {
+      ctx.putImageData(original, left, top);
+      return;
+    }
+    const texture = original.data;
+    const pixels = warped.data;
+    pixels.set(texture);
+    for (let row = 0; row < height; row++) {
+      const [first, last] = rows[row];
+      const irisWidth = Math.sqrt(Math.max(4, 18 ** 2 - (row - cy) ** 2));
+      const hWeight = clamp((27 - Math.abs(row - cy)) / 9, 0, 1);
+      for (let col = first + 1; col < last; col++) {
+        const at = (row * width + col) * 4;
+        if (mask[at + 3] < 128) continue;
+        const [originalUpper, originalLower] = columns[col];
+        const edge = Math.min(row - originalUpper, originalLower - row);
+        const softness = taper(clamp(edge / 5, 0, 1));
+        const sx = sourceX(col, first, last, cx, irisWidth, dx * hWeight * softness);
+        const fromColumn = Math.round(sx);
+        const [upper, lower] = columns[fromColumn];
+        const irisHeight = Math.sqrt(Math.max(4, 14 ** 2 - (sx - cx) ** 2));
+        const vWeight = clamp((25 - Math.abs(sx - cx)) / 8, 0, 1);
+        const sy = row > upper && row < lower
+          ? sourceX(row, upper, lower, cy, irisHeight, dy * vWeight * softness) : row;
+        const a = Math.floor(sx), b = Math.ceil(sx);
+        const u = Math.floor(sy), v = Math.ceil(sy);
+        const fx = sx - a, fy = sy - u;
+        for (let channel = 0; channel < 3; channel++) {
+          const i = (u * width + a) * 4 + channel;
+          const j = (v * width + a) * 4 + channel;
+          const step = (b - a) * 4;
+          const upperColor = texture[i] * (1 - fx) + texture[i + step] * fx;
+          const lowerColor = texture[j] * (1 - fx) + texture[j + step] * fx;
+          pixels[at + channel] = upperColor * (1 - fy) + lowerColor * fy;
+        }
+      }
+    }
+    ctx.putImageData(warped, left, top);
+  };
+}
 
 export async function prepareGwan(stage, original) {
   await original.decode();
   const w = original.naturalWidth, h = original.naturalHeight;
   if (w !== 1672 || h !== 941) throw Error('고관대면 정면 이미지 크기를 확인하세요.');
-  const base = document.createElement('canvas');
-  base.width = w; base.height = h;
-  const ctx = base.getContext('2d');
+
+  const canvas = document.createElement('canvas');
+  canvas.className = 'gwan-motion';
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { alpha:false });
   ctx.drawImage(original, 0, 0);
-  const ns = 'http://www.w3.org/2000/svg';
-  const element = name => document.createElementNS(ns, name);
-  const svg = element('svg');
-  svg.setAttribute('viewBox', '0 0 1672 941');
-  const groups = eyes.map(({x,y,path}, i) => {
-    // Replace the old pupil with neighboring sclera values inside the eye opening.
-    const aperture = new Path2D(path);
-    const patch = ctx.getImageData(x-28,y-24,56,48);
-    const source = new Uint8ClampedArray(patch.data);
-    for (let row=0; row<48; row++) {
-      for (let col=0; col<56; col++) {
-        const distance = Math.hypot(col-28,(row-24)*1.06);
-        if (distance >= 23 || !ctx.isPointInPath(aperture,x-28+col,y-24+row)) continue;
-        const mix = Math.min(1,(23-distance)/5), across = col/55;
-        for (let channel=0; channel<3; channel++) {
-          const px=(row*56+col)*4+channel;
-          const left=source[row*56*4+channel], right=source[(row*56+55)*4+channel];
-          patch.data[px] = source[px]*(1-mix)+(left*(1-across)+right*across)*mix;
-        }
-      }
-    }
-    ctx.putImageData(patch,x-28,y-24);
-    const clip=element('clipPath'), mask=element('path'), fixed=element('g'), moving=element('g');
-    clip.id='gwan-eye-'+i;
-    mask.setAttribute('d',path); clip.append(mask);
-    fixed.setAttribute('clip-path','url(#'+clip.id+')');
-    for (const [radius,color] of [[17.5,'#28241b'],[14.4,'#100f0b']]) {
-      const ring=element('circle');
-      ring.setAttribute('cx',x); ring.setAttribute('cy',y); ring.setAttribute('r',radius);
-      ring.setAttribute('fill',color); moving.append(ring);
-    }
-    fixed.append(moving); svg.append(clip,fixed); return moving;
-  });
-  const motion = document.createElement('canvas');
-  motion.className = 'gwan-motion';
-  motion.width = w; motion.height = h;
-  const mc = motion.getContext('2d');
+  const drawEyes = eyes.map(eye => prepareEye(ctx, eye));
   const atlases = {};
   for (const side of ['left', 'right']) {
     const frames = new Image();
     frames.src = new URL('./assets/gwan-flow-' + side + '.webp', import.meta.url);
     frames.decode().then(() => { atlases[side] = frames; }).catch(() => {});
   }
-  stage.replaceChildren(base, svg, motion);
-  let lastFrame = '';
-  const draw = (shift, rise = 0, offsets = [0,0,0,0]) => groups.forEach((group, i) => {
-    const x = shift + offsets[i*2], y = rise + offsets[i*2+1];
-    group.setAttribute('transform', 'translate(' + x.toFixed(3) + ' ' + y.toFixed(3) + ')');
-  });
-  draw.pose = yaw => {
+  stage.replaceChildren(canvas);
+
+  // The right-hand take starts with a slight left turn. Its fifth frame matches the frontal still.
+  const firstFrame = { left:0, right:4 };
+  let lastPose = 'front';
+  let previousGaze = '';
+  const draw = (yaw, shift, rise, offsets) => {
     const side = yaw < 0 ? 'left' : 'right';
-    const atlas = atlases[side], magnitude = Math.abs(yaw);
-    const alpha = Math.min(1, magnitude / .15);
-    motion.style.opacity = atlas ? alpha : 0;
-    if (!atlas || alpha < .01) return;
-    const frame = Math.min(23, Math.round(magnitude * 23));
-    const key = side + frame;
-    if (key === lastFrame) return;
-    lastFrame = key;
-    mc.drawImage(atlas, (frame % 4) * 768, Math.floor(frame / 4) * 432, 768, 432, 0, 0, w, h);
+    const atlas = atlases[side];
+    const frame = firstFrame[side] + Math.round(clamp(Math.abs(yaw), 0, 1) * (23 - firstFrame[side]));
+    const turning = atlas && frame > firstFrame[side];
+    const pose = turning ? side + frame : 'front';
+    if (pose !== lastPose) {
+      if (turning) {
+        ctx.drawImage(atlas, (frame % 4) * 768, Math.floor(frame / 4) * 432, 768, 432, 0, 0, w, h);
+      } else {
+        ctx.drawImage(original, 0, 0);
+      }
+      lastPose = pose;
+      previousGaze = '';
+      stage.dataset.pose = turning ? side : 'front';
+    }
+    if (turning) return;
+
+    const x = quarterPixel(clamp(shift, -19, 19)), y = quarterPixel(clamp(rise, -5, 5));
+    const gaze = [x, y, ...offsets].join(',');
+    if (gaze === previousGaze) return;
+    previousGaze = gaze;
+    drawEyes.forEach((render, index) => {
+      render(clamp(x + offsets[index * 2], -22, 22), clamp(y + offsets[index * 2 + 1], -6, 6));
+    });
   };
+  stage.dataset.pose = 'front';
   draw.hasMotion = () => Boolean(atlases.left && atlases.right);
   return draw;
 }

@@ -1,7 +1,7 @@
 import { EyeComposite } from "../dokkaebi/lib/eye-composite.mjs?v=scene-polish";
 import { Gaze } from "../dokkaebi/lib/gaze.js?v=2.3.1";
 import { Audience, frameInterval, lostMs } from "./audience.mjs";
-import { prepareGwan } from "./gwan.mjs?v=flow-motion";
+import { prepareGwan } from "./gwan.mjs?v=unified-gaze";
 
 import { Interaction } from "./interaction.mjs";
 import { options, mountSettings } from "./motion-controls.mjs";
@@ -352,8 +352,7 @@ function loop(now) {
     stage.dataset.phase=metrics.state;
     stage.dataset.zoom=metrics.zoom.toFixed(3);
     stage.style.transform=`translate(${cfg.offsetX}%,${cfg.offsetY}%) scale(${(cfg.baseSize*metrics.zoom).toFixed(4)}) rotate(${metrics.roll.toFixed(3)}deg)`;
-    gwanDraw.pose(metrics.yaw);
-    gwanDraw(metrics.x*range, metrics.y*range*.34, [cfg.leftX,cfg.leftY,cfg.rightX,cfg.rightY]);
+    gwanDraw(metrics.yaw, metrics.x*range, metrics.y*range*.34, [cfg.leftX,cfg.leftY,cfg.rightX,cfg.rightY]);
   } else {
     const shift=position*settingNumber("humanRange");
     if (Math.abs(shift-lastShift)>.02 || shift===0 && lastShift!==0) {
