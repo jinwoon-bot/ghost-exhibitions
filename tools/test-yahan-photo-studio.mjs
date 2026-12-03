@@ -407,3 +407,20 @@ test('demo windows fit one source or two non-overlapping regions in landscape an
   for(const view of ['camera','beam','both']) assert.equal(registry.receive(view,{closed:false},0),false);
   assert.equal(registry.ready('single',0),false);
 });
+
+test('a tracked exit releases after a stable empty view with moderate reference drift',()=>{
+  const {monitor,hold,frame}=simulation();
+  const shifted=Uint8Array.from(empty,(value,i)=>i%SAMPLE_W<4?value+28:value);
+  hold(25);
+  hold(15,[pose('seated')],visitor);
+  monitor.lock();
+  const invisible=hold(50,[],shifted);
+  assert.ok(invisible.foreground>=.085 && invisible.foreground<.24);
+  assert.equal(monitor.release(),false);
+  frame([pose('seated')],visitor);
+  for(let i=1;i<=8;i++) frame([pose('seated',i*.043)],i>=6?shifted:visitor,i>=6?.01:.3);
+  hold(25,[],shifted);
+  assert.equal(monitor.release(),false);
+  hold(15,[],shifted);
+  assert.equal(monitor.release(),true);
+});

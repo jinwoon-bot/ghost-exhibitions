@@ -237,7 +237,7 @@ export class SeatingMonitor {
     } else this.learning = null;
     // When the image cannot distinguish the sitter from the empty chair, require a visibly tracked exit.
     if (this.locked && clearImage && inChair && foreground >= .13) this.departureEvidence = true;
-    if (this.locked && !this.departureEvidence && this.owner && !this.departed) {
+    if (this.locked && this.owner && !this.departed) {
       const prior = this.exitPath?.anchor ?? this.owner;
       const movingOut = people.find(p=>p.quality>.52 && distance(p.anchor,prior,z)<.32);
       if (movingOut && clearImage) {
@@ -251,10 +251,17 @@ export class SeatingMonitor {
         this.empty ??= Array.from(pixels);
       }
     }
-    const clearChair = this.departureEvidence && !inChair && calm && foreground !== null && foreground < .085;
+    // An observed exit can tolerate a modest mismatch with the older empty-chair image.
+    // A missing pose alone never unlocks a shot.
+    const trackedExit = Boolean(this.exitPath?.outside && !active.length);
+    const relaxedExit = trackedExit && foreground !== null && foreground >= .085 && foreground < .24;
+    const clearChair = this.departureEvidence && !inChair && calm && foreground !== null &&
+      (foreground < .085 || relaxedExit);
+    if (this.relaxedExit !== relaxedExit) this.emptyAt = null;
+    this.relaxedExit = relaxedExit;
     this.emptyAt = this.locked && clearChair ? this.emptyAt ?? at : null;
     const emptyMs = this.emptyAt === null ? 0 : at-this.emptyAt;
-    if (this.locked && emptyMs >= cfg.exitHold*1000) this.departed = true;
+    if (this.locked && emptyMs >= Math.max(cfg.exitHold, relaxedExit ? 4 : 0)*1000) this.departed = true;
 
     this.previous = {at,pixels};
     const status = this.locked ? 'locked' : this.confirmed ? 'confirmed' : this.candidateAt !== null ? 'candidate' : primary ? 'approach' : active.length ? 'person' : 'empty';
