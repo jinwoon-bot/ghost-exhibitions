@@ -1,15 +1,62 @@
 import {paintQRCode} from './photo-share.mjs';
 
+const serif='"Noto Serif KR","Nanum Myeongjo","Batang",serif';
+let frameArt;
+export const printFrameReady=typeof Image==='undefined' ? Promise.resolve() : (() => {
+  const image=new Image();
+  image.src=new URL('./assets/wedding-print-frame.png',import.meta.url);
+  return image.decode().then(()=>{frameArt=image;}).catch(error=>console.error('혼례 인화지 에셋을 불러오지 못했습니다.',error));
+})();
+
 export function printGeometry(width,height,photoWidth,photoHeight,withQRCode=false){
   const unit=Math.min(width,height);
-  const border=unit*.022, footer=unit*.092;
-  const maxPhotoWidth=width*.82-2*border;
-  const maxPhotoHeight=height*(withQRCode ? .65 : .76)-2*border-footer;
-  const ratio=Math.min(maxPhotoWidth/photoWidth,maxPhotoHeight/photoHeight);
+  const border=unit*.024, footer=unit*.094;
+  const ratio=Math.min(width*.86/photoWidth,height*(withQRCode ? .65 : .79)/photoHeight);
   const imageWidth=photoWidth*ratio, imageHeight=photoHeight*ratio;
-  const paperWidth=imageWidth+2*border, paperHeight=imageHeight+2*border+footer;
-  const x=(width-paperWidth)/2, y=(height*(withQRCode ? .73 : .86)-paperHeight)/2;
+  const paperWidth=imageWidth, paperHeight=imageHeight;
+  const x=(width-paperWidth)/2, y=(height*(withQRCode ? .73 : .88)-paperHeight)/2;
   return {unit,border,footer,x,y,paperWidth,paperHeight,imageWidth,imageHeight};
+}
+
+function paintFrame(ctx,width,height,edge,header,footer){
+  if(!frameArt){
+    ctx.fillStyle='#342317'; ctx.fillRect(0,0,width,height);
+    ctx.fillStyle='#b19367'; ctx.fillRect(0,height-footer,width,footer);
+    return;
+  }
+  // Rails are scaled independently. The open rectangle is reserved for the full capture.
+  const sx=[0,80/1672,1592/1672,1].map(x=>x*frameArt.width);
+  const sy=[0,104/941,716/941,1].map(y=>y*frameArt.height);
+  const x=[0,edge,width-edge,width], y=[0,header,height-footer,height];
+  for(let row=0;row<3;row++) for(let col=0;col<3;col++){
+    if(row===1 && col===1) continue;
+    ctx.drawImage(frameArt,sx[col],sy[row],sx[col+1]-sx[col],sy[row+1]-sy[row],
+      x[col],y[row],x[col+1]-x[col],y[row+1]-y[row]);
+  }
+}
+
+export function finishWeddingPrint(source,print,ctx,sepia){
+  const unit=Math.min(source.width,source.height);
+  const edge=Math.max(1,Math.round(unit*.056)), header=Math.round(unit*.088), footer=Math.round(unit*.185);
+  print.width=source.width+2*edge; print.height=source.height+header+footer;
+  const {width,height}=print;
+  ctx.save();
+  paintFrame(ctx,width,height,edge,header,footer);
+  ctx.filter=sepia?'sepia(.55) contrast(1.08) brightness(.95)':'none';
+  ctx.drawImage(source,edge,header);
+  ctx.filter='none';
+  const g=ctx.createRadialGradient(width/2,header+source.height/2,source.width*.25,
+    width/2,header+source.height/2,source.width*.65);
+  g.addColorStop(0,'rgba(0,0,0,0)'); g.addColorStop(1,'rgba(20,8,0,.55)');
+  ctx.fillStyle=g; ctx.fillRect(edge,header,source.width,source.height);
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillStyle='#622f24'; ctx.font='700 '+header*.64+'px '+serif;
+  ctx.fillText('囍',width/2,header*.48,width*.085);
+  ctx.fillStyle='#2c1b11'; ctx.font='700 '+footer*.30+'px '+serif;
+  ctx.fillText('야한(夜限) 사진관',width/2,height-footer*.68,width*.35);
+  ctx.fillStyle='#493120'; ctx.font='600 '+footer*.158+'px '+serif;
+  ctx.fillText('동명갤러리 귀신실',width/2,height-footer*.40,width*.34);
+  ctx.restore();
 }
 
 export function drawWeddingPrint(ctx,width,height,photo,secondsLeft,qr=null,split=false){
@@ -18,35 +65,12 @@ export function drawWeddingPrint(ctx,width,height,photo,secondsLeft,qr=null,spli
   ctx.fillStyle=background; ctx.fillRect(0,0,width,height);
   if(!photo || !photo.width || !photo.height) return;
 
-  const box=printGeometry(width,height,photo.width,photo.height,Boolean(qr));
-  const {unit,border,footer,x,y,paperWidth,paperHeight,imageWidth,imageHeight}=box;
-  const imageX=x+border, imageY=y+border;
-  const footerCenter=imageY+imageHeight+border*.50;
-  const paper=ctx.createLinearGradient(x,y,x+paperWidth,y+paperHeight);
-  paper.addColorStop(0,'#f5ebd5'); paper.addColorStop(.55,'#e8dac0'); paper.addColorStop(1,'#d3bd96');
+  const {unit,x,y,paperWidth,paperHeight}=printGeometry(width,height,photo.width,photo.height,Boolean(qr));
   ctx.save();
-  ctx.shadowColor='#000b'; ctx.shadowBlur=unit*.047; ctx.shadowOffsetY=unit*.025;
-  ctx.fillStyle=paper; ctx.beginPath(); ctx.roundRect(x,y,paperWidth,paperHeight,unit*.004); ctx.fill();
-  ctx.restore();
-
-  ctx.save();
-  ctx.lineWidth=Math.max(1,unit*.0012);
-  ctx.strokeStyle='#f5e8cabe';
-  const inset=border*.35;
-  ctx.strokeRect(x+inset,y+inset,paperWidth-2*inset,paperHeight-2*inset);
-  ctx.drawImage(photo,imageX,imageY,imageWidth,imageHeight);
-  ctx.strokeStyle='#4d382b'; ctx.strokeRect(imageX,imageY,imageWidth,imageHeight);
+  ctx.shadowColor='#000c'; ctx.shadowBlur=unit*.034; ctx.shadowOffsetY=unit*.018;
+  ctx.drawImage(photo,x,y,paperWidth,paperHeight);
+  ctx.shadowColor='transparent';
   ctx.textAlign='center'; ctx.textBaseline='middle';
-  const serif='"Noto Serif KR","Nanum Myeongjo","Batang",serif';
-  const titleY=footerCenter+footer*.43;
-  ctx.strokeStyle='#af9473'; ctx.beginPath();
-  const mark=paperWidth*.10;
-  ctx.moveTo(x+border,titleY); ctx.lineTo(x+border+mark,titleY);
-  ctx.moveTo(x+paperWidth-border-mark,titleY); ctx.lineTo(x+paperWidth-border,titleY); ctx.stroke();
-  ctx.fillStyle='#392a22'; ctx.font=`700 ${unit*.033}px ${serif}`;
-  ctx.fillText('야한(夜限) 사진관',width/2,titleY,paperWidth*.68);
-  ctx.fillStyle='#6b5341'; ctx.font=`600 ${unit*.016}px ${serif}`;
-  ctx.fillText('동명갤러리 귀신실',width/2,footerCenter+footer*.77,paperWidth*.78);
   if(qr){
     const slot=split?Math.floor(width/2):width;
     const size=Math.floor(Math.min(height*.177,slot*.53));

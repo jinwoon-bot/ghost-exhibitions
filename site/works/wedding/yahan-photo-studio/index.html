@@ -252,8 +252,9 @@ import {ExhibitionCamera} from "./camera.mjs";
 import {allowAutomatic,demoTitles,demoViews,displayDefaults,OutputRegistry,stageSize} from "./output.mjs";
 import {actorAspect,actorFrames,HOLD_T,PHOTO_FRAME_T,REVEAL_FROM,REVEAL_RATE,studioTiming} from "./studio-timeline.mjs";
 import {createStudioDirector} from "./director.mjs";
-import {drawWeddingPrint} from "./result-print.mjs";
+import {drawWeddingPrint,finishWeddingPrint,printFrameReady} from "./result-print.mjs?v=wedding-hanji";
 import {checkPhotoShare,issuePhotoShare,usesLocalPhotoShare} from "./photo-share.mjs";
+await printFrameReady;
 
 /* ---------------- 설정 ---------------- */
 let CFG = loadSettings(localStorage);
@@ -894,12 +895,7 @@ function takePhoto(){
   photoReady=true; photoId++; downloadState="new"; savedAt=new Date();
 }
 function finishPrint(source,print,target){
-  print.width=source.width; print.height=source.height;
-  target.filter=CFG.sepia?"sepia(.55) contrast(1.08) brightness(.95)":"none";
-  target.drawImage(source,0,0); target.filter="none";
-  const g=target.createRadialGradient(print.width/2,print.height/2,print.width*.25,print.width/2,print.height/2,print.width*.65);
-  g.addColorStop(0,"rgba(0,0,0,0)"); g.addColorStop(1,"rgba(20,8,0,.55)"); target.fillStyle=g;
-  target.fillRect(0,0,print.width,print.height);
+  finishWeddingPrint(source,print,target,CFG.sepia);
 }
 function syncPhoto(){
   const button=$("#photoDownload"), operator=$("#operatorDownload");
