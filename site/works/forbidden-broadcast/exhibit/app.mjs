@@ -1,7 +1,7 @@
 import { Camera } from '../src/camera.mjs';
 import { FaceInput } from './detector.mjs';
 import { COPY, PHOTO_DELAY, NOTICE_READ_HOLD, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=music-box-hold';
-import { BroadcastAudio } from './audio.mjs?v=music-box';
+import { BroadcastAudio } from './audio.mjs?v=music-box-echo';
 import { NewsPicture, SignalPicture, clearPhoto, drawCover, loadImage, webcamPortrait } from './visual.mjs?v=portrait-echo';
 import { DistanceReadings, minimumRange, rangeLimit } from './distance.mjs';
 
@@ -9,7 +9,7 @@ const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const cameraSetup = params.get('camera') === '1';
 const musicBox = params.get('variant') === 'music-box';
-const portraitEcho = params.get('variant') === 'portrait-echo';
+const portraitEcho = musicBox || params.get('variant') === 'portrait-echo';
 const ranges = {
   ...timing,
   sensitivity: { value: .34, min: .12, max: .82 },
@@ -254,6 +254,7 @@ function playPortraitEcho(now, age) {
     const span = echoFrames.length ? echoFrames.at(-1).at - echoFrames[0].at : 0;
     if (span < 650 || now - echoFrames.at(-1).at > 250) { clearEcho(); return; }
     echoStarted = now;
+    if (musicBox) audio.portraitInterference();
     $('photo-label').textContent = '마지막 목격: 이 화면 앞';
   }
   const target = echoFrames[0].at + now - echoStarted;

@@ -208,7 +208,10 @@ export class BroadcastAudio {
     source.buffer = this.musicBox;
     source.loop = true;
     source.playbackRate.setValueAtTime(.98, at);
-    source.playbackRate.linearRampToValueAtTime(.87, at + duration);
+    source.playbackRate.linearRampToValueAtTime(.97, at + 2.9);
+    source.playbackRate.linearRampToValueAtTime(.90, at + 3.2);
+    source.playbackRate.linearRampToValueAtTime(.96, at + 3.85);
+    source.playbackRate.linearRampToValueAtTime(.86, at + duration);
     lowpass.frequency.setValueAtTime(3150, at);
     lowpass.frequency.linearRampToValueAtTime(1550, at + duration);
     volume.gain.setValueAtTime(0, at);
@@ -217,7 +220,16 @@ export class BroadcastAudio {
     volume.gain.linearRampToValueAtTime(0, at + duration);
     source.connect(lowpass).connect(volume);
     this.track(source, duration, at, lowpass, volume);
-    this.texture(at, duration, 780, 560, 1, .026, .18);
+    this.texture(at, duration, 780, 560, 1, .045, .18);
+    this.texture(at + duration - .48, .42, 1220, 380, 1.5, .11, .044);
+  }
+
+  portraitInterference() {
+    if (!this.enabled || this.context?.state !== 'running') return;
+    const now = this.context.currentTime;
+    this.texture(now, .20, 1950, 680, 1.6, .14, .01);
+    this.texture(now + .24, .54, 510, 320, 2, .10, .06);
+    this.texture(now + .68, .10, 2150, 1290, 2.5, .065, .012);
   }
 
   bumper(at) {
