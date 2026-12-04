@@ -184,6 +184,7 @@ export class BroadcastAudio {
         [.66, .10, 2850, 1660, .085],
         [1.04, POWER_OFF_SIGNAL - 1.04, 1870, 610, .24],
         [1.59, .36, 930, 430, .11],
+        [POWER_OFF_SIGNAL - .085, .085, 3400, 540, .26],
       ];
       for (const [offset, length, from, to, level] of staticBursts) {
         this.texture(now + offset, length, from, to, 1.1, level, .008);

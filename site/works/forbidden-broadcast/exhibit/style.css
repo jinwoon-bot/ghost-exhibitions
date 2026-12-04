@@ -171,11 +171,7 @@ button:disabled{opacity:.5}
 #input.mirror{transform:scaleX(-1)}
 @media(prefers-reduced-motion:reduce){.crt::after{opacity:calc(var(--scan-alpha,.23) * .5)}}
 
-#power-off{background:#010101;z-index:12;display:grid;place-items:center;pointer-events:none}
-#power-off span{width:45%;height:1px;background:#a3aaa0;opacity:0}
-#power-off.on span{animation:crt-trace .24s linear forwards}
-@keyframes crt-trace{0%{opacity:.30;transform:scaleX(1)} 100%{opacity:0;transform:scaleX(.01)}}
-@media(prefers-reduced-motion:reduce){#power-off.on span{animation:none}}
+#power-off{background:#000;z-index:12;pointer-events:none}
 .music-box-credit{font-size:.72rem;opacity:.64;padding:.4rem;text-align:center}
 .music-box-credit a{color:inherit}
 
@@ -191,7 +187,9 @@ button:disabled{opacity:.5}
   42%{transform:none}
   54%{transform:translateY(2.8%) scale(1.065)}
   69%{transform:translateY(-2.6%) scale(1.065)}
-  82%{transform:translateY(3.1%) scale(1.074)}
-  94%,100%{transform:translateY(-3.3%) scale(1.08)}
+  82%{transform:translateY(.7%) scale(1.02)}
+  90%{transform:translateY(2.5%)}
+  93.4%{transform:translateY(7.5%)}
+  97%,100%{transform:translateY(14%)}
 }
 @media(prefers-reduced-motion:reduce){#screen[data-phase=poweroff] #notice.on{animation:none}}
