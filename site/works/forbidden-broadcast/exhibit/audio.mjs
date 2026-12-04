@@ -177,25 +177,16 @@ export class BroadcastAudio {
     this.cancelCues();
     const now = this.context.currentTime;
     if (phase === 'poweroff') {
-      this.texture(now, .55, 1630, 680, 1.1, .115, .025);
-      this.texture(now + .68, .47, 1090, 520, 1.35, .18, .015);
-      this.texture(now + 1.43, .50, 1850, 350, 1.1, .19, .02);
-      this.texture(now + POWER_OFF_SIGNAL - .025, .075, 460, 260, .75, .12, .005);
-      const news = this.news.buffer;
-      const start = Math.floor(news.sampleRate * .41);
-      const length = Math.floor(news.sampleRate * .52);
-      const fragment = this.context.createBuffer(1, length, news.sampleRate);
-      fragment.copyToChannel(news.getChannelData(0).subarray(start, start + length), 0);
-      for (const [offset, rate, gain] of [[.25, .92, .14], [1.08, .74, .095]]) {
-        const voice = this.context.createBufferSource();
-        const band = this.filter('bandpass', 1020, 1.15);
-        const level = this.gain(this.effects);
-        const at = now + offset;
-        voice.buffer = fragment;
-        voice.playbackRate.value = rate;
-        voice.connect(band).connect(level);
-        this.shape(level.gain, at, at + .46, .045, gain);
-        this.track(voice, .46, at, band, level);
+      const staticBursts = [
+        [.04, .23, 2260, 1130, .18],
+        [.47, .34, 1720, 1010, .20],
+        [.55, .085, 3010, 1860, .09],
+        [.66, .10, 2850, 1660, .085],
+        [1.04, POWER_OFF_SIGNAL - 1.04, 1870, 610, .24],
+        [1.59, .36, 930, 430, .11],
+      ];
+      for (const [offset, length, from, to, level] of staticBursts) {
+        this.texture(now + offset, length, from, to, 1.1, level, .008);
       }
     }
     if (phase === 'intrusion') {

@@ -1,7 +1,7 @@
 import { Camera } from '../src/camera.mjs';
 import { FaceInput } from './detector.mjs';
 import { COPY, PHOTO_DELAY, NOTICE_READ_HOLD, POWER_OFF_SIGNAL, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=mimic-tail';
-import { BroadcastAudio } from './audio.mjs?v=mimic-tail';
+import { BroadcastAudio } from './audio.mjs?v=static-tail';
 import { NewsPicture, SignalPicture, clearPhoto, drawCover, loadImage, webcamPortrait } from './visual.mjs?v=portrait-echo';
 import { DistanceReadings, minimumRange, rangeLimit } from './distance.mjs';
 
@@ -519,7 +519,7 @@ function frame(now) {
     playPortraitEcho(now, age);
     type(age, duration - (musicBox ? NOTICE_READ_HOLD : 0));
   }
-  const burst = losingSignal ? .38 + .28 * Math.sin(age * 9) ** 2
+  const burst = losingSignal ? (age < .29 || (age >= .47 && age < .81) || age >= 1.04 ? .69 : .10)
     : phase === 'intrusion' ? (.65 + .35 * (1 - progress)) * (interrupted ? 0 : 1)
     : phase === 'cut' && age < .14 ? (1 - age / .14) * .13 : 0;
   const stress = phase === 'ident' || phase === 'notice' ? .17 : 0;

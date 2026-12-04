@@ -181,15 +181,17 @@ button:disabled{opacity:.5}
 
 #screen[data-phase=poweroff] #notice.on{animation:vertical-sync-loss 1.95s steps(1,end) both}
 @keyframes vertical-sync-loss{
-  0%{transform:translateY(0)}
-  11%{transform:translateY(2.6%) scale(1.1)}
-  19%{transform:translateY(-3.7%) scale(1.1)}
-  31%{transform:translateY(.65%) scale(1.028)}
-  42%{transform:translateY(-4.4%) scale(1.11)}
-  51%{transform:translateY(3.8%) scale(1.1)}
-  61%{transform:translateY(-.8%) scale(1.03)}
-  76%{transform:translateY(4.9%) scale(1.12)}
-  89%{transform:translateY(-5%) scale(1.13)}
-  96%,100%{transform:translateY(2.3%) scale(1.09)}
+  0%{transform:none}
+  3%{transform:translateY(1.9%) scale(1.05)}
+  10%{transform:translateY(-1.4%) scale(1.04)}
+  15%{transform:none}
+  24%{transform:translateY(-2.6%) scale(1.061)}
+  30%{transform:translateY(1.4%) scale(1.045)}
+  37%{transform:translateY(-1.8%) scale(1.05)}
+  42%{transform:none}
+  54%{transform:translateY(2.8%) scale(1.065)}
+  69%{transform:translateY(-2.6%) scale(1.065)}
+  82%{transform:translateY(3.1%) scale(1.074)}
+  94%,100%{transform:translateY(-3.3%) scale(1.08)}
 }
 @media(prefers-reduced-motion:reduce){#screen[data-phase=poweroff] #notice.on{animation:none}}
