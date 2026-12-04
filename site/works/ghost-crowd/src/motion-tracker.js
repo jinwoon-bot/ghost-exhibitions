@@ -10,7 +10,11 @@ export class MotionTracker {
     this.ctx = this.canvas.getContext("2d", { willReadFrequently: true });
     this.background = new Float32Array(config.analysisWidth * config.analysisHeight);
     this.ready = false;
-    this.status = "starting";
+    this.status = "off";
+    this.cameraState = "off";
+    this.lastVideoTime = -1;
+    this.lastVideoFrameAt = 0;
+    this.learnedFrames = 0;
     this.lastAnalysis = 0;
     this.confidence = 0;
     this.x = 0.5;
@@ -21,33 +25,23 @@ export class MotionTracker {
     this.installPointerFallback();
   }
 
-  async start() {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      this.status = "camera-unavailable / pointer-fallback";
-      return false;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          width: { ideal: 640 },
-          height: { ideal: 360 },
-          frameRate: { ideal: 30, max: 30 },
-          facingMode: "user",
-        },
-      });
-      this.video.srcObject = stream;
-      await this.video.play();
-      this.status = "camera-live / learning-background";
-      return true;
-    } catch (error) {
-      this.status = `camera-blocked / pointer-fallback (${error.name})`;
-      return false;
-    }
+  setCamera(status) {
+    this.cameraState = status;
+    this.status = status;
+    this.lastVideoTime = -1;
+    this.lastVideoFrameAt = status === "live" ? performance.now() : 0;
+    this.ready = false;
+    this.confidence = 0;
+    this.foregroundRatio = 0;
+    if (status === "live") this.recaptureBackground();
   }
 
   installPointerFallback() {
     window.addEventListener("pointermove", (event) => {
+      if (event.target.closest?.("#operator")) {
+        this.pointer.active = false;
+        return;
+      }
       this.pointer.active = true;
       this.pointer.x = clamp(event.clientX / Math.max(1, innerWidth));
       this.pointer.changedAt = performance.now();
@@ -60,35 +54,59 @@ export class MotionTracker {
     if (now - this.lastAnalysis < frameInterval) return this.snapshot(now);
     this.lastAnalysis = now;
 
-    if (this.video.readyState < 2) return this.pointerSnapshot(now);
+    if (this.cameraState !== "live") return this.snapshot(now);
+    if (this.video.readyState < 2 || this.video.currentTime === this.lastVideoTime) {
+      if (this.lastVideoFrameAt && now - this.lastVideoFrameAt >= 2200) this.status = "stalled";
+      return this.snapshot(now);
+    }
+    if (this.status === "stalled") this.recaptureBackground();
+    this.lastVideoTime = this.video.currentTime;
+    this.lastVideoFrameAt = now;
 
     const { analysisWidth: width, analysisHeight: height } = this.config;
+    const { cropLeft, cropRight, cropTop, cropBottom, mirrorCamera } = this.config;
+    const { videoWidth, videoHeight } = this.video;
     const ctx = this.ctx;
     ctx.save();
     if (this.config.mirrorCamera) {
       ctx.translate(width, 0);
       ctx.scale(-1, 1);
     }
-    ctx.drawImage(this.video, 0, 0, width, height);
+    ctx.drawImage(this.video,
+      videoWidth * (mirrorCamera ? cropRight : cropLeft) / 100,
+      videoHeight * cropTop / 100,
+      videoWidth * (1 - (cropLeft + cropRight) / 100),
+      videoHeight * (1 - (cropTop + cropBottom) / 100),
+      0, 0, width, height);
     ctx.restore();
 
     const pixels = ctx.getImageData(0, 0, width, height).data;
     let changed = 0;
     let weightedX = 0;
     let totalWeight = 0;
+    const luminanceAt = (i) => pixels[i] * 0.2126 + pixels[i + 1] * 0.7152 + pixels[i + 2] * 0.0722;
+    let lightShift = 0;
+    if (this.ready && this.config.compensateLight) {
+      let samples = 0;
+      for (let index = 0; index < this.background.length; index += 17) {
+        lightShift += clamp(luminanceAt(index * 4) - this.background[index], -32, 32);
+        samples += 1;
+      }
+      lightShift = clamp(lightShift / samples, -18, 18);
+    }
 
     for (let index = 0, pixel = 0; index < this.background.length; index += 1, pixel += 4) {
-      const luminance = pixels[pixel] * 0.2126 + pixels[pixel + 1] * 0.7152 + pixels[pixel + 2] * 0.0722;
+      const luminance = luminanceAt(pixel);
       if (!this.ready) {
-        this.background[index] = luminance;
+        this.background[index] += (luminance - this.background[index]) / (this.learnedFrames + 1);
         continue;
       }
-      const difference = Math.abs(luminance - this.background[index]);
+      const difference = Math.abs(luminance - this.background[index] - lightShift);
       const foreground = difference > this.config.pixelDifference;
       const learnRate = foreground ? this.config.foregroundLearnRate : this.config.backgroundLearnRate;
       this.background[index] += (luminance - this.background[index]) * learnRate;
       if (foreground) {
-        const weight = Math.min(64, difference) - this.config.pixelDifference + 1;
+        const weight = Math.min(64, difference - this.config.pixelDifference) + 1;
         changed += 1;
         weightedX += (index % width) * weight;
         totalWeight += weight;
@@ -96,8 +114,9 @@ export class MotionTracker {
     }
 
     if (!this.ready) {
-      this.ready = true;
-      this.status = "camera-live";
+      this.learnedFrames += 1;
+      this.ready = this.learnedFrames >= 10;
+      if (this.ready) this.status = "live";
       return this.snapshot(now);
     }
 
@@ -119,7 +138,7 @@ export class MotionTracker {
   }
 
   snapshot(now) {
-    if (this.status.includes("blocked") || this.status.includes("unavailable")) return this.pointerSnapshot(now);
+    if (["off", "error", "disconnected", "unsupported", "stalled"].includes(this.status)) return this.pointerSnapshot(now);
     return {
       present: this.confidence > 0.38,
       confidence: this.confidence,
@@ -152,7 +171,10 @@ export class MotionTracker {
   recaptureBackground() {
     if (!this.video.srcObject) return;
     this.ready = false;
+    this.learnedFrames = 0;
     this.confidence = 0;
-    this.status = "camera-live / learning-background";
+    this.movement = 0;
+    this.foregroundRatio = 0;
+    this.status = "learning";
   }
 }

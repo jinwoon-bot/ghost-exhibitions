@@ -90,12 +90,14 @@ export class VideoBank {
       surge = Math.sin(2 * Math.PI * this.waveTime / wavePeriodMs) * this.waveDirection * 0.041;
     }
 
-    const drawWidth = Math.min(width, height * 16 / 9) * 0.94;
+    const { scale, travel, centerX, centerY } = this.placement;
+    const drawWidth = Math.min(width, height * 16 / 9) * scale / 100;
     const drawHeight = drawWidth * 9 / 16;
-    const offset = ((x - 0.5) * 0.62 + surge) * drawWidth;
+    const offset = ((x - 0.5) * travel / 100 + surge) * drawWidth;
     ctx.save();
     ctx.globalAlpha = opacity;
-    ctx.drawImage(this.layer, (width - drawWidth) / 2 + offset, (height - drawHeight) / 2, drawWidth, drawHeight);
+    ctx.drawImage(this.layer, width * centerX / 100 - drawWidth / 2 + offset,
+      height * centerY / 100 - drawHeight / 2, drawWidth, drawHeight);
     ctx.restore();
   }
 
@@ -140,7 +142,8 @@ export class VideoBank {
     if (name === "following") {
       const direction = state.direction === "left" ? -1 : 1;
       this.waveDirection += (direction - this.waveDirection) * (1 - Math.exp(-deltaMs / 420));
-      this.waveTime = (this.waveTime + deltaMs) % wavePeriodMs;
+      const waveAdvance = deltaMs * wavePeriodMs / (1000 * this.placement.waveSeconds);
+      this.waveTime = (this.waveTime + waveAdvance) % wavePeriodMs;
       const playback = followPlayback(video.currentTime, state.direction, options.cues);
       this.followPhase = playback.phase;
       if (playback.rate === 0) {

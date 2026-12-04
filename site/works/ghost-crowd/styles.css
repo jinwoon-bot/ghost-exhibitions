@@ -57,3 +57,66 @@ body,
 }
 
 #debug output { display: block; }
+
+#operator {
+  position: fixed;
+  inset: 12px 12px 12px auto;
+  z-index: 2;
+  width: min(420px, calc(100% - 24px));
+  padding: 16px;
+  overflow: auto;
+  cursor: auto;
+  user-select: text;
+  background: #101821;
+  color: #eaf0f8;
+  border: 1px solid #425467;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+#operator header, .operator-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#operator header { justify-content: space-between; }
+#operator h1 { font-size: 17px; margin: 0; }
+#operator fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  padding: 9px;
+  margin: 12px 0;
+  border: 1px solid #425467;
+}
+
+#operator label:not(.check) { display: grid; gap: 3px; }
+#operator .check { display: flex; align-items: center; gap: 6px; }
+#operator button, #operator select, #operator input[type="number"] {
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: #1d2a39;
+  border: 1px solid #60778c;
+  border-radius: 4px;
+  padding: 4px 7px;
+}
+
+#operator button { cursor: pointer; }
+#operator fieldset .operator-actions { grid-column: 1 / -1; }
+#operator :focus-visible { outline: 2px solid #afdbff; outline-offset: 2px; }
+#camera-status, .operator-tip { margin: 9px 0; }
+.operator-tip, #operator-save { color: #bfcedf; }
+.camera-preview { position: relative; width: min(100%, 320px); }
+#camera-preview { display: block; width: 100%; }
+#camera-region {
+  position: absolute;
+  inset: 0;
+  border: 2px solid #9dd8ff;
+  box-shadow: 0 0 0 120px rgb(10 15 22 / 62%);
+  pointer-events: none;
+}
+.camera-preview { overflow: hidden; }

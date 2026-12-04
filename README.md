@@ -29,7 +29,9 @@ GitHub 로그인 없이 누구나 열 수 있습니다. 2026-11-24에 배포 성
 | [낯 FACELESS · 달걀귀신](https://jinwoon-bot.github.io/ghost-exhibitions/works/faceless/) | 관객의 얼굴이 달걀귀신에게 서서히 나타남 · [운영 안내](docs/FACELESS_EXHIBIT.md) |
 | [벽 속의 사람 · 귀신 군집](https://jinwoon-bot.github.io/ghost-exhibitions/#ghost-crowd) | 관객의 새 위치에 파도처럼 드러났다 사라지는 군집. 멈추면 집결 |
 
-**벽 속의 사람 · 귀신 군집**을 열고 웹캠을 허용하세요. 빈 공간에서 작품 화면을 클릭한 뒤 `C`를 누르면 배경을 잡습니다. `F`로 작품만 전체화면에 띄울 수 있습니다. [카메라 없이 마우스로 시연](https://jinwoon-bot.github.io/ghost-exhibitions/works/ghost-crowd/?demo=1)
+**벽 속의 사람 · 귀신 군집**은 화면을 클릭하고 `H`를 누르면 카메라 선택과 운영 설정을 엽니다. 연결된 웹캠 중 한 대를 선택한 뒤 **카메라 연결·변경**을 누르세요. 관객이 없는 상태에서 `C`로 배경을 잡고, `F`로 작품만 전체화면에 띄울 수 있습니다. [운영 설정 열기](https://jinwoon-bot.github.io/ghost-exhibitions/works/ghost-crowd/?settings=1) · [카메라 없이 마우스로 시연](https://jinwoon-bot.github.io/ghost-exhibitions/works/ghost-crowd/?demo=1)
+
+카메라 이름은 브라우저 권한을 허용한 뒤 표시됩니다. 미리보기에서 좌우 반전과 감지 영역을 맞추고, 카메라나 감지 영역을 바꾼 경우 빈 통로를 다시 학습하세요. 밝기 차이와 최소 감지 면적으로 조명과 거리를 보정할 수 있습니다. 집결 시간, 추적 속도, 파도 주기, 군집 크기와 투사 중심은 이 브라우저에 저장됩니다.
 
 이전 영정 주소는 인물 영정으로 연결됩니다. 인물 영정 카드의 **귀면 도깨비 열기**로 기와 가면 시연을 열 수 있습니다. [인물 영정 실행](https://jinwoon-bot.github.io/ghost-exhibitions/works/human-portrait/) · [귀면 도깨비 실행](https://jinwoon-bot.github.io/ghost-exhibitions/works/dokkaebi/)
 

@@ -4,18 +4,40 @@ import { ExperienceState } from "./state-machine.js";
 import { ProceduralWall } from "./procedural-wall.js";
 import { VideoBank } from "./video-bank.js";
 import { StillBank } from "./still-bank.js";
+import { CameraInput } from "./camera.js";
+import { OperatorPanel } from "./operator-panel.js";
+import { loadSettings } from "./operator-settings.js";
 
 const canvas = document.querySelector("#wall");
 const camera = document.querySelector("#camera");
 const debugPanel = document.querySelector("#debug");
 const debugReadout = document.querySelector("#debug-readout");
 const ctx = canvas.getContext("2d", { alpha: false });
-const tracker = new MotionTracker(camera, CONFIG.tracking);
-const behavior = new ExperienceState(CONFIG.behavior);
+const tracker = new MotionTracker(camera, { ...CONFIG.tracking });
+const behavior = new ExperienceState({ ...CONFIG.behavior });
 const wall = new ProceduralWall();
 const videos = new VideoBank(CONFIG.finalVideo);
 const stills = new StillBank(CONFIG.cinematicStills);
 const params = new URLSearchParams(location.search);
+const settings = loadSettings();
+let operator;
+const cameraInput = new CameraInput(camera, (info) => {
+  tracker.setCamera(info.status);
+  operator?.cameraChanged(info);
+});
+function applySettings(values, old) {
+  const cropKeys = ["cropLeft", "cropRight", "cropTop", "cropBottom", "mirrorCamera"];
+  for (const key of [...cropKeys, "pixelDifference", "compensateLight"]) tracker.config[key] = values[key];
+  tracker.config.presenceRatio = values.presencePercent / 100;
+  if (old && cropKeys.some((key) => old[key] !== values[key])) tracker.recaptureBackground();
+  behavior.config.gatherAfterStillMs = values.gatherSeconds * 1000;
+  behavior.config.stillMovementThreshold = values.stillSensitivity;
+  behavior.config.followSmoothing = values.followSmoothing;
+  videos.placement = values;
+}
+applySettings(settings);
+operator = new OperatorPanel(cameraInput, tracker, settings, applySettings);
+if (params.has("settings")) operator.show(true);
 let debug = params.has("debug");
 let lastFrame = performance.now();
 let width = 0;
@@ -70,17 +92,27 @@ function render(now) {
       `foreground: ${(tracking.foregroundRatio * 100).toFixed(2)}%`,
       `still: ${(state.stillMs / 1000).toFixed(1)}s  gather: ${state.gather.toFixed(2)}`,
       "",
-      "D debug · C background · F fullscreen",
+      "H settings · D debug · C background · F fullscreen",
       "SPACE manual presence · ← → position",
     ].join("\n");
   } else {
     debugPanel.hidden = true;
   }
+  operator.render(now);
   requestAnimationFrame(render);
 }
 
 window.addEventListener("keydown", async (event) => {
   const key = event.key.toLowerCase();
+  if (key === "escape" && !operator.element.hidden) {
+    operator.show(false);
+    return;
+  }
+  if (event.target.closest?.("input, select, textarea, button")) return;
+  if (key === "h" && !event.repeat) {
+    operator.show(operator.element.hidden);
+    return;
+  }
   if (key === "d") debug = !debug;
   if (key === "c") tracker.recaptureBackground();
   if (key === "f" && !document.fullscreenElement) await document.documentElement.requestFullscreen().catch(() => {});
@@ -95,12 +127,21 @@ window.addEventListener("keydown", async (event) => {
   }
 });
 
-window.addEventListener("dblclick", () => {
+window.addEventListener("dblclick", (event) => {
+  if (operator.element.contains(event.target)) return;
   document.documentElement.requestFullscreen?.().catch(() => {});
 });
 
-if (params.has("demo")) tracker.status = "camera-unavailable / pointer-fallback";
-else void tracker.start();
+if (params.has("demo")) cameraInput.stop();
+else void cameraInput.start(settings);
+let resumeCamera = false;
+window.addEventListener("pagehide", (event) => {
+  resumeCamera = event.persisted && cameraInput.enabled;
+  cameraInput.stop();
+});
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted && resumeCamera) void cameraInput.start(operator.settings);
+});
 if (finalVideoMode) videos.load();
 else if (CONFIG.visual.mode === "cinematic-stills") void stills.load();
 requestAnimationFrame(render);

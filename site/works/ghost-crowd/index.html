@@ -15,6 +15,34 @@
         <strong>PEOPLE IN THE WALL / SENSOR</strong>
         <output id="debug-readout">starting…</output>
       </aside>
+      <section id="operator" aria-labelledby="operator-title" tabindex="-1" hidden>
+        <header><h1 id="operator-title">전시 운영 설정</h1><button type="button" id="operator-close">닫기</button></header>
+        <p id="camera-status" role="status">카메라 상태 확인 중</p>
+        <div class="camera-preview">
+          <canvas id="camera-preview" width="320" height="180" aria-label="카메라 미리보기"></canvas>
+          <div id="camera-region" aria-hidden="true"></div>
+        </div>
+        <fieldset>
+          <legend>카메라</legend>
+          <label>장치 <select id="cameraId"><option value="">시스템 기본</option></select></label>
+          <label>요청 해상도 <select id="cameraWidth"><option value="0">자동</option><option value="640">640 × 360</option><option value="1280">1280 × 720</option><option value="1920">1920 × 1080</option></select></label>
+          <label>요청 프레임 <select id="cameraFps"><option value="15">15 fps</option><option value="30">30 fps</option></select></label>
+          <label class="check"><input id="mirrorCamera" type="checkbox">카메라 좌우 반전</label>
+          <div class="operator-actions">
+            <button type="button" id="camera-connect">카메라 연결·변경</button>
+            <button type="button" id="camera-stop">카메라 끄기</button>
+            <button type="button" id="camera-refresh">목록 새로고침</button>
+            <button type="button" id="capture-background">빈 화면 학습</button>
+          </div>
+        </fieldset>
+        <div id="operator-tuning"></div>
+        <label class="check"><input id="compensateLight" type="checkbox">화면 전체의 밝기 변화 보정</label>
+        <p class="operator-tip">멀리서 놓치면 밝기 차이 기준과 최소 감지 면적을 낮추세요. 반응이 너무 잦으면 두 값을 올리거나 통로 외 영역을 잘라내세요.</p>
+        <div class="operator-actions">
+          <button type="button" id="operator-reset">기본값 복원</button>
+          <span id="operator-save" role="status">변경한 값은 이 브라우저에 저장됩니다.</span>
+        </div>
+      </section>
     </main>
     <script type="module" src="./src/app.js"></script>
   </body>
