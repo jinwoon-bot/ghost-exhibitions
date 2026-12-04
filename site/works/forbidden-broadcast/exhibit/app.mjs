@@ -1,6 +1,6 @@
 import { Camera } from '../src/camera.mjs';
 import { FaceInput } from './detector.mjs';
-import { COPY, PHOTO_DELAY, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=music-box';
+import { COPY, PHOTO_DELAY, NOTICE_READ_HOLD, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=music-box-hold';
 import { BroadcastAudio } from './audio.mjs?v=music-box';
 import { NewsPicture, SignalPicture, clearPhoto, drawCover, loadImage, webcamPortrait } from './visual.mjs?v=portrait-echo';
 import { DistanceReadings, minimumRange, rangeLimit } from './distance.mjs';
@@ -515,7 +515,7 @@ function frame(now) {
   if (phase === 'notice') {
     if (age >= PHOTO_DELAY) lockPortrait(now);
     playPortraitEcho(now, age);
-    type(age, duration);
+    type(age, duration - (musicBox ? NOTICE_READ_HOLD : 0));
   }
   const burst = phase === 'intrusion' ? (.65 + .35 * (1 - progress)) * (interrupted ? 0 : 1)
     : phase === 'cut' && age < .14 ? (1 - age / .14) * .13 : 0;

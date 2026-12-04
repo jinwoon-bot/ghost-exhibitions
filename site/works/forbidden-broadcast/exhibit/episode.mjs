@@ -22,6 +22,7 @@ export const timing = {
 };
 export const FINALE = { intrusion: 2, cooldown: 1.18 };
 export const PHOTO_DELAY = 1;
+export const NOTICE_READ_HOLD = 3;
 
 export class Proximity {
   constructor() {
@@ -79,7 +80,7 @@ export class Episode {
     }
 
     const next = {
-      lead: 'intrusion', intrusion: this.musicBox ? 'notice' : 'ident', ident: 'notice',
+      lead: 'intrusion', intrusion: 'ident', ident: 'notice',
       notice: this.musicBox ? 'poweroff' : 'cooldown', poweroff: 'cooldown',
     };
     if (this.age < this.durations[this.phase]) return;
@@ -98,6 +99,8 @@ export class Episode {
     const durations = Object.fromEntries(Object.entries(timing).map(([name, rule]) => [name, settings[name] ?? rule.value]));
     this.durations = {
       ...durations, lead: camera ? 3 - FINALE.intrusion : durations.lead, intrusion: FINALE.intrusion,
+      ident: this.musicBox ? 3 : durations.ident,
+      notice: durations.notice + (this.musicBox ? NOTICE_READ_HOLD : 0),
       cooldown: FINALE.cooldown, poweroff: 1.45,
     };
   }

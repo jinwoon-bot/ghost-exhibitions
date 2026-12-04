@@ -88,17 +88,19 @@ test('camera responds to a detected person, shows the center ident after three s
   assert.equal(episode.phase, 'ident');
 });
 
-test('music box variant skips the ident and powers off before the next visitor cycle', () => {
+test('music box variant shows the center card and holds the completed notice before powering off before the next visitor cycle', () => {
   const episode = new Episode({ musicBox: true });
   const tick = (present = true) => episode.update(dt, 1, present, {}, false, true, present);
   tick();
+  assert.equal(episode.durations.ident, 3);
+  assert.equal(episode.durations.notice, 9);
   const phases = [];
-  for (let i = 0; i < 1300; i++) {
+  for (let i = 0; i < 1900; i++) {
     const previous = episode.phase;
     tick();
     if (episode.phase !== previous) phases.push(episode.phase);
   }
-  assert.deepEqual(phases, ['intrusion', 'notice', 'poweroff', 'cooldown', 'normal']);
+  assert.deepEqual(phases, ['intrusion', 'ident', 'notice', 'poweroff', 'cooldown', 'normal']);
   assert.equal(episode.armed, false);
   for (let i = 0; i < 105; i++) tick(false);
   tick();
