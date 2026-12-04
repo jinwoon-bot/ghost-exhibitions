@@ -1,13 +1,14 @@
 import { Camera } from '../src/camera.mjs';
 import { FaceInput } from './detector.mjs';
-import { COPY, PHOTO_DELAY, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=person-trigger';
-import { BroadcastAudio } from './audio.mjs?v=steady-voice';
+import { COPY, PHOTO_DELAY, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=music-box';
+import { BroadcastAudio } from './audio.mjs?v=music-box';
 import { NewsPicture, SignalPicture, clearPhoto, drawCover, loadImage, webcamPortrait } from './visual.mjs?v=portrait-echo';
 import { DistanceReadings, minimumRange, rangeLimit } from './distance.mjs';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const cameraSetup = params.get('camera') === '1';
+const musicBox = params.get('variant') === 'music-box';
 const portraitEcho = params.get('variant') === 'portrait-echo';
 const ranges = {
   ...timing,
@@ -34,9 +35,10 @@ const newsLayer = $('news');
 const portrait = $('portrait');
 const echoFrames = [];
 let echoBox = null, echoStarted = null;
-const prox = new Proximity(), episode = new Episode();
+const prox = new Proximity(), episode = new Episode({ musicBox });
 const distance = new DistanceReadings();
-const audio = new BroadcastAudio('assets/news.wav', 'assets/record-announcement.wav');
+const audio = new BroadcastAudio('assets/news.wav', musicBox ? null : 'assets/record-announcement.wav',
+  musicBox ? 'assets/music-box-theme.mp3' : null);
 const signal = new SignalPicture($('signal'));
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const glyphs = COPY.map(row => Array.from(row.text));
@@ -195,7 +197,7 @@ function resetEpisode(armed = true) {
     node.textContent = '';
     node.classList.remove('typing');
   }
-  for (const id of ['station-card', 'notice']) scene(id, false);
+  for (const id of ['station-card', 'notice', 'power-off']) scene(id, false);
   screen.dataset.phase = 'normal';
 }
 
@@ -506,6 +508,7 @@ function frame(now) {
   }
   scene('station-card', phase === 'ident');
   scene('notice', phase === 'notice');
+  scene('power-off', phase === 'poweroff');
   const interrupted = phase === 'intrusion' && age >= .42 && age < .58;
   screen.toggleAttribute('data-dropout', interrupted);
   trackVerticalSync(now / 1000, phase === 'intrusion' ? age : -1);
@@ -699,6 +702,7 @@ window.addEventListener('pagehide', () => {
 });
 window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 
+$('music-box-credit').hidden = !musicBox;
 syncSettings();
 if (!cameraSetup && params.has('demo')) demoMode();
 if (cameraSetup || params.has('operator') || params.has('demo')) operator();

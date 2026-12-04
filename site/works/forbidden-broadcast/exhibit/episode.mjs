@@ -53,7 +53,7 @@ export class Proximity {
 }
 
 export class Episode {
-  constructor() { this.reset(); }
+  constructor({ musicBox = false } = {}) { this.musicBox = musicBox; this.reset(); }
 
   reset(armed = true) {
     this.phase = 'normal';
@@ -79,7 +79,8 @@ export class Episode {
     }
 
     const next = {
-      lead: 'intrusion', intrusion: 'ident', ident: 'notice', notice: 'cooldown',
+      lead: 'intrusion', intrusion: this.musicBox ? 'notice' : 'ident', ident: 'notice',
+      notice: this.musicBox ? 'poweroff' : 'cooldown', poweroff: 'cooldown',
     };
     if (this.age < this.durations[this.phase]) return;
     if (this.phase === 'cooldown') {
@@ -97,7 +98,7 @@ export class Episode {
     const durations = Object.fromEntries(Object.entries(timing).map(([name, rule]) => [name, settings[name] ?? rule.value]));
     this.durations = {
       ...durations, lead: camera ? 3 - FINALE.intrusion : durations.lead, intrusion: FINALE.intrusion,
-      cooldown: FINALE.cooldown,
+      cooldown: FINALE.cooldown, poweroff: 1.45,
     };
   }
 }

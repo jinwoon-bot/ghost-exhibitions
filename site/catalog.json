@@ -75,6 +75,7 @@
     "input": "웹캠 · 상대 거리",
     "entry": "works/forbidden-broadcast/exhibit/index.html",
     "backup": "works/forbidden-broadcast/exhibit/?camera=1&variant=portrait-echo",
+    "musicVariant": "works/forbidden-broadcast/exhibit/?camera=1&variant=music-box",
     "cameraSetup": true,
     "extra": "media/news-loop-v2.mp4",
     "legacy": "works/forbidden-broadcast/index.html"

@@ -8,10 +8,11 @@ const read = async url => {
 };
 
 export class BroadcastAudio {
-  constructor(voiceURL, announcementURL) {
+  constructor(voiceURL, announcementURL, musicBoxURL) {
     this.voiceRequest = read(voiceURL);
     this.voiceRequest.catch(() => {});
-    this.announcementRequest = read(announcementURL).catch(() => null);
+    this.announcementRequest = announcementURL ? read(announcementURL).catch(() => null) : null;
+    this.musicBoxRequest = musicBoxURL ? read(musicBoxURL).catch(() => null) : null;
     this.nodes = new Set();
     this.enabled = false;
   }
@@ -43,6 +44,8 @@ export class BroadcastAudio {
         const voice = await ctx.decodeAudioData(bytes.slice(0));
         const announcement = await this.announcementRequest;
         this.announcement = announcement && await ctx.decodeAudioData(announcement.slice(0)).catch(() => null);
+        const musicBox = await this.musicBoxRequest;
+        this.musicBox = musicBox && await ctx.decodeAudioData(musicBox).catch(() => null);
         this.build(voice, offset);
       }
       this.enabled = true;
@@ -173,6 +176,10 @@ export class BroadcastAudio {
   cues(phase, duration) {
     this.cancelCues();
     const now = this.context.currentTime;
+    if (phase === 'poweroff') {
+      this.tone(now, .24, 1180, 68, .17, 'triangle');
+      this.texture(now, .16, 1850, 370, 1.1, .16, .005);
+    }
     if (phase === 'intrusion') {
       this.tone(now, .17, 72, 58, .105, 'triangle');
       this.texture(now, .18, 3100, 1190, .75, .23, .014);
@@ -184,11 +191,33 @@ export class BroadcastAudio {
       this.texture(now + .19, .30, 1930, 1210, 2, .045);
       this.texture(now + duration - .43, .26, 1220, 2350, 2, .055);
     }
-    if (phase === 'notice') {
+    if (phase === 'notice' && this.musicBoxRequest) {
+      this.playMusicBox(now, duration);
+    } else if (phase === 'notice') {
       this.texture(now + .11, .39, 850, 2820, 1.1, .27, .066);
       this.texture(now + .24, .27, 1900, 950, 2, .13, .038);
       this.tone(now + PHOTO_DELAY, .12, 890, 810, .045);
     }
+  }
+
+  playMusicBox(at, duration) {
+    if (!this.musicBox) return;
+    const source = this.context.createBufferSource();
+    const lowpass = this.filter('lowpass', 3150);
+    const volume = this.gain(this.music);
+    source.buffer = this.musicBox;
+    source.loop = true;
+    source.playbackRate.setValueAtTime(.98, at);
+    source.playbackRate.linearRampToValueAtTime(.87, at + duration);
+    lowpass.frequency.setValueAtTime(3150, at);
+    lowpass.frequency.linearRampToValueAtTime(1550, at + duration);
+    volume.gain.setValueAtTime(0, at);
+    volume.gain.linearRampToValueAtTime(.43, at + .045);
+    volume.gain.setValueAtTime(.43, at + duration - .07);
+    volume.gain.linearRampToValueAtTime(0, at + duration);
+    source.connect(lowpass).connect(volume);
+    this.track(source, duration, at, lowpass, volume);
+    this.texture(at, duration, 780, 560, 1, .026, .18);
   }
 
   bumper(at) {

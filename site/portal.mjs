@@ -21,6 +21,11 @@ function draw(){
    backup.href=new URL(e.backup,document.baseURI).href;
    actions.append(backup);
   }
+  if(e.musicVariant){
+   const music=element('a','extra','배경음 추가 버전');
+   music.href=new URL(e.musicVariant,document.baseURI).href;
+   actions.append(music);
+  }
   if(e.extra){
    const label=e.extraLabel??(e.id==='wedding'?'귀신 동작만 보기':e.id==='ghost-phone'?'전체 음원 듣기':'옛 뉴스 소스 보기');
    const extra=element('a','extra',label);
