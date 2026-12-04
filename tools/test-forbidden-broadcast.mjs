@@ -66,14 +66,14 @@ test('operator times are frozen when a cycle begins, and legacy settings cannot 
   assert.ok(COPY.at(-1).at + COPY.at(-1).span < 1);
 });
 
-test('camera requires a face, shows the center ident after three seconds, and rearms after departure', () => {
+test('camera responds to a detected person, shows the center ident after three seconds, and rearms after departure', () => {
   const episode = new Episode();
-  const step = (seconds, present, face) => {
+  const step = (seconds, present, person) => {
     for (let i = 0; i < Math.round(seconds / dt); i++) {
-      episode.update(dt, .1, present, { lead: 12, finalScare: true }, false, true, face);
+      episode.update(dt, .1, present, { lead: 12, finalScare: true }, false, true, person);
     }
   };
-  step(5, true, false);
+  step(5, false, false);
   assert.equal(episode.phase, 'normal');
   step(.01, true, true);
   step(2.98, true, true);

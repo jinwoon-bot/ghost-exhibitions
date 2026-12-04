@@ -64,16 +64,16 @@ export class Episode {
     this.durations = {};
   }
 
-  update(dt, intensity, present, settings = {}, manual = false, observed = true, cameraFace = null) {
+  update(dt, intensity, present, settings = {}, manual = false, observed = true, cameraPerson = null) {
     this.age += dt;
     const threshold = settings.sensitivity ?? .34;
     if (this.phase === 'normal') {
-      const clear = observed && (cameraFace === null ? !present || intensity < Math.min(.15, threshold * .5) : !present);
+      const clear = observed && (cameraPerson === null ? !present || intensity < Math.min(.15, threshold * .5) : !present);
       this.leaveTime = clear ? this.leaveTime + dt : 0;
       if (this.leaveTime >= 1) this.armed = true;
       this.armTime = this.armed && observed && present && intensity >= threshold ? this.armTime + dt : 0;
-      if (manual || (cameraFace === null ? this.armTime >= .18 : this.armed && observed && cameraFace)) {
-        this.begin(settings, !manual && cameraFace !== null);
+      if (manual || (cameraPerson === null ? this.armTime >= .18 : this.armed && observed && cameraPerson)) {
+        this.begin(settings, !manual && cameraPerson !== null);
       }
       return;
     }

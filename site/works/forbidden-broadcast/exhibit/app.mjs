@@ -1,6 +1,6 @@
 import { Camera } from '../src/camera.mjs';
 import { FaceInput } from './detector.mjs';
-import { COPY, PHOTO_DELAY, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=notice-only';
+import { COPY, PHOTO_DELAY, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=person-trigger';
 import { BroadcastAudio } from './audio.mjs?v=notice-only';
 import { NewsPicture, SignalPicture, clearPhoto, drawCover, loadImage, webcamPortrait } from './visual.mjs?v=portrait-echo';
 import { DistanceReadings, minimumRange, rangeLimit } from './distance.mjs';
@@ -153,7 +153,7 @@ function receive({ candidates, luma: light, now }) {
   }
   latest = { ...best, now };
   distance.feed(now, best.kind, best.score);
-  if (episode.phase === 'normal' && !manual && best.kind === 'face') detectedAt ??= now;
+  if (episode.phase === 'normal' && !manual) detectedAt ??= now;
   if (++receive.count % 12 === 0) status();
 }
 receive.count = 0;
@@ -473,7 +473,7 @@ function frame(now) {
     (mode === 'camera' && cameraWanted && prox.present(now));
   const observed = mode !== 'camera' || (cameraWanted && camera.healthy(now) && now - prox.lastAnalysis < 760);
   const outcome = episode.update(step, intensity, present, settings, manual, observed,
-    mode === 'camera' ? Boolean(latest?.kind === 'face' && now - latest.now < 370) : null);
+    mode === 'camera' ? Boolean(latest && now - latest.now < 370) : null);
   if (outcome) resetEpisode(false);
   const { phase, age, durations } = episode;
   const duration = durations[phase] || 1;
