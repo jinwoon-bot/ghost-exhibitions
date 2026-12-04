@@ -1,7 +1,7 @@
 import { Camera } from '../src/camera.mjs';
 import { FaceInput } from './detector.mjs';
 import { COPY, PHOTO_DELAY, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=person-trigger';
-import { BroadcastAudio } from './audio.mjs?v=notice-only';
+import { BroadcastAudio } from './audio.mjs?v=steady-voice';
 import { NewsPicture, SignalPicture, clearPhoto, drawCover, loadImage, webcamPortrait } from './visual.mjs?v=portrait-echo';
 import { DistanceReadings, minimumRange, rangeLimit } from './distance.mjs';
 

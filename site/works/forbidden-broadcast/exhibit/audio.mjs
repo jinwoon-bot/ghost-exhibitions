@@ -86,27 +86,19 @@ export class BroadcastAudio {
 
     const news = ctx.createBufferSource();
     const band = this.filter('highpass', 105);
-    this.newsBand = this.filter('lowpass', 5100);
+    const clarity = this.filter('lowpass', 5800);
     news.buffer = voice;
     news.loop = true;
-    news.connect(band).connect(this.newsBand).connect(this.newsLevel);
-    this.radioClock = { at: ctx.currentTime, offset: offset % voice.duration, rate: 1, duration: voice.duration };
+    news.connect(band).connect(clarity).connect(this.newsLevel);
+    this.radioClock = { at: ctx.currentTime, offset: offset % voice.duration, duration: voice.duration };
     news.start(0, this.radioClock.offset);
     this.news = news;
   }
 
   time() {
     if (!this.radioClock) return null;
-    const { at, offset, rate, duration } = this.radioClock;
-    return (offset + (this.context.currentTime - at) * rate) % duration;
-  }
-
-  setRate(rate, now) {
-    if (this.radioClock.rate === rate) return;
-    this.radioClock.offset = this.time();
-    this.radioClock.at = now;
-    this.radioClock.rate = rate;
-    this.news.playbackRate.setValueAtTime(rate, now);
+    const { at, offset, duration } = this.radioClock;
+    return (offset + this.context.currentTime - at) % duration;
   }
 
   track(source, length, start, ...parts) {
@@ -170,43 +162,32 @@ export class BroadcastAudio {
   announcementCue(at) {
     if (!this.announcement) return;
     const source = this.context.createBufferSource();
-    const band = this.filter('lowpass', 4000);
+    const band = this.filter('lowpass', 5600);
     const amp = this.gain(this.voice, .74);
     const duration = this.announcement.duration;
-    band.frequency.setValueAtTime(4000, at + duration * .65);
-    band.frequency.linearRampToValueAtTime(1580, at + duration);
-    source.playbackRate.setValueAtTime(1, at + duration * .65);
-    source.playbackRate.linearRampToValueAtTime(.82, at + duration);
     source.buffer = this.announcement;
     source.connect(band).connect(amp);
-    this.track(source, duration + .42, at, band, amp);
+    this.track(source, duration + .03, at, band, amp);
   }
 
   cues(phase, duration) {
     this.cancelCues();
     const now = this.context.currentTime;
     if (phase === 'intrusion') {
-      this.tone(now, .39, 112, 45, .36, 'triangle');
-      this.texture(now, .18, 3100, 1190, .75, .35, .014);
+      this.tone(now, .17, 72, 58, .105, 'triangle');
+      this.texture(now, .18, 3100, 1190, .75, .23, .014);
       this.texture(now + .25, .41, 790, 1780, 2.2, .19, .021);
       this.texture(now + 1.45, .19, 2140, 1190, 1.5, .13);
     }
     if (phase === 'ident') {
       this.announcementCue(now + .29);
-      this.texture(now + .19, .30, 1930, 1210, 2, .11);
-      this.texture(now + duration - .43, .26, 1220, 2350, 2, .10);
+      this.texture(now + .19, .30, 1930, 1210, 2, .045);
+      this.texture(now + duration - .43, .26, 1220, 2350, 2, .055);
     }
     if (phase === 'notice') {
       this.texture(now + .11, .39, 850, 2820, 1.1, .27, .066);
       this.texture(now + .24, .27, 1900, 950, 2, .13, .038);
-      this.tone(now + PHOTO_DELAY, .30, 119, 53, .25, 'triangle');
-      this.tone(now + PHOTO_DELAY, duration - PHOTO_DELAY - .32, 1030, 992, .023);
-      this.tone(now + PHOTO_DELAY + .025, duration - PHOTO_DELAY - .35, 1038, 1001, .018);
-      for (const fraction of [.31, .54, .76]) {
-        const at = now + duration * fraction;
-        this.tone(at, .22, 79, 51, .17, 'triangle');
-        this.tone(at + .17, .21, 70, 46, .13, 'triangle');
-      }
+      this.tone(now + PHOTO_DELAY, .12, 890, 810, .045);
     }
   }
 
@@ -226,9 +207,7 @@ export class BroadcastAudio {
       this.phase = phase;
     }
     const news = ['normal', 'lead', 'cooldown'].includes(phase);
-    const slow = phase === 'lead' && age >= duration - 1;
-    this.setRate(slow ? .84 : 1, now);
-    const floor = phase === 'ident' ? .065 : phase === 'notice' && age < duration - .3 ? .064 : 0;
+    const floor = phase === 'ident' ? .023 : phase === 'notice' && age < duration - .3 ? .027 : 0;
     const intro = news && programTime < 1.8;
     if (live && intro && !this.intro) this.bumper(now);
     this.intro = intro;
@@ -237,7 +216,6 @@ export class BroadcastAudio {
     ramp(this.effects.gain, now, settings.effectsVolume);
     ramp(this.voice.gain, now, settings.voiceVolume);
     ramp(this.newsLevel.gain, now, news ? .84 : 0, news ? .06 : .009);
-    ramp(this.newsBand.frequency, now, slow ? 3300 : 5100);
     ramp(this.bed.gain, now, floor, .018);
   }
 
