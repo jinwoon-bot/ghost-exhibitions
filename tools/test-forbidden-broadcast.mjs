@@ -94,8 +94,9 @@ test('music box variant shows the center card and holds the completed notice bef
   tick();
   assert.equal(episode.durations.ident, 3);
   assert.equal(episode.durations.notice, 9);
+  assert.equal(episode.durations.poweroff, 3.2);
   const phases = [];
-  for (let i = 0; i < 1900; i++) {
+  for (let i = 0; i < 2100; i++) {
     const previous = episode.phase;
     tick();
     if (episode.phase !== previous) phases.push(episode.phase);

@@ -1,4 +1,4 @@
-import { PHOTO_DELAY } from './episode.mjs?v=notice-only';
+import { PHOTO_DELAY, POWER_OFF_SIGNAL } from './episode.mjs?v=mimic-tail';
 
 const ramp = (param, now, value, seconds = .025) => param.setTargetAtTime(value, now, seconds);
 const read = async url => {
@@ -177,9 +177,26 @@ export class BroadcastAudio {
     this.cancelCues();
     const now = this.context.currentTime;
     if (phase === 'poweroff') {
-      this.texture(now, .22, 1620, 850, .9, .13, .011);
-      this.texture(now + .19, .25, 1330, 470, 1.25, .18, .017);
-      this.texture(now + .42, .075, 460, 260, .75, .13, .005);
+      this.texture(now, .55, 1630, 680, 1.1, .115, .025);
+      this.texture(now + .68, .47, 1090, 520, 1.35, .18, .015);
+      this.texture(now + 1.43, .50, 1850, 350, 1.1, .19, .02);
+      this.texture(now + POWER_OFF_SIGNAL - .025, .075, 460, 260, .75, .12, .005);
+      const news = this.news.buffer;
+      const start = Math.floor(news.sampleRate * .41);
+      const length = Math.floor(news.sampleRate * .52);
+      const fragment = this.context.createBuffer(1, length, news.sampleRate);
+      fragment.copyToChannel(news.getChannelData(0).subarray(start, start + length), 0);
+      for (const [offset, rate, gain] of [[.25, .92, .14], [1.08, .74, .095]]) {
+        const voice = this.context.createBufferSource();
+        const band = this.filter('bandpass', 1020, 1.15);
+        const level = this.gain(this.effects);
+        const at = now + offset;
+        voice.buffer = fragment;
+        voice.playbackRate.value = rate;
+        voice.connect(band).connect(level);
+        this.shape(level.gain, at, at + .46, .045, gain);
+        this.track(voice, .46, at, band, level);
+      }
     }
     if (phase === 'intrusion') {
       this.tone(now, .17, 72, 58, .105, 'triangle');

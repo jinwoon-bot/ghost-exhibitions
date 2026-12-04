@@ -23,6 +23,7 @@ export const timing = {
 export const FINALE = { intrusion: 2, cooldown: 1.18 };
 export const PHOTO_DELAY = 1;
 export const NOTICE_READ_HOLD = 3;
+export const POWER_OFF_SIGNAL = 1.95;
 
 export class Proximity {
   constructor() {
@@ -101,7 +102,7 @@ export class Episode {
       ...durations, lead: camera ? 3 - FINALE.intrusion : durations.lead, intrusion: FINALE.intrusion,
       ident: this.musicBox ? 3 : durations.ident,
       notice: durations.notice + (this.musicBox ? NOTICE_READ_HOLD : 0),
-      cooldown: FINALE.cooldown, poweroff: 1.45,
+      cooldown: FINALE.cooldown, poweroff: POWER_OFF_SIGNAL + 1.25,
     };
   }
 }

@@ -1,7 +1,7 @@
 import { Camera } from '../src/camera.mjs';
 import { FaceInput } from './detector.mjs';
-import { COPY, PHOTO_DELAY, NOTICE_READ_HOLD, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=music-box-hold';
-import { BroadcastAudio } from './audio.mjs?v=signal-loss';
+import { COPY, PHOTO_DELAY, NOTICE_READ_HOLD, POWER_OFF_SIGNAL, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=mimic-tail';
+import { BroadcastAudio } from './audio.mjs?v=mimic-tail';
 import { NewsPicture, SignalPicture, clearPhoto, drawCover, loadImage, webcamPortrait } from './visual.mjs?v=portrait-echo';
 import { DistanceReadings, minimumRange, rangeLimit } from './distance.mjs';
 
@@ -508,9 +508,9 @@ function frame(now) {
     setHeadline(t, now);
   }
   scene('station-card', phase === 'ident');
-  const losingSignal = phase === 'poweroff' && age < .46;
+  const losingSignal = phase === 'poweroff' && age < POWER_OFF_SIGNAL;
   scene('notice', phase === 'notice' || losingSignal);
-  scene('power-off', phase === 'poweroff');
+  scene('power-off', phase === 'poweroff' && !losingSignal);
   const interrupted = phase === 'intrusion' && age >= .42 && age < .58;
   screen.toggleAttribute('data-dropout', interrupted);
   trackVerticalSync(now / 1000, phase === 'intrusion' || losingSignal ? age : -1);
@@ -519,7 +519,7 @@ function frame(now) {
     playPortraitEcho(now, age);
     type(age, duration - (musicBox ? NOTICE_READ_HOLD : 0));
   }
-  const burst = losingSignal ? .67 * smooth(0, .13, age)
+  const burst = losingSignal ? .38 + .28 * Math.sin(age * 9) ** 2
     : phase === 'intrusion' ? (.65 + .35 * (1 - progress)) * (interrupted ? 0 : 1)
     : phase === 'cut' && age < .14 ? (1 - age / .14) * .13 : 0;
   const stress = phase === 'ident' || phase === 'notice' ? .17 : 0;
