@@ -25,14 +25,15 @@ export class ExperienceState {
     if (present) {
       if (!this.presenceMs) this.directionX = this.targetX;
       const horizontalStep = this.targetX - this.directionX;
-      if (Math.abs(horizontalStep) >= 0.025) {
+      const crossedWallStep = Math.abs(horizontalStep) >= 0.025;
+      if (crossedWallStep) {
         this.direction = horizontalStep < 0 ? "left" : "right";
         this.directionX = this.targetX;
       }
       this.presenceMs += deltaMs;
       this.absenceMs = 0;
       this.intensity = clamp(this.intensity + deltaMs / 1200);
-      if (tracking.movement < behavior.stillMovementThreshold) {
+      if (!crossedWallStep && tracking.movement < behavior.stillMovementThreshold) {
         this.stillMs = Math.min(this.stillMs + deltaMs, behavior.gatherAfterStillMs + 1800);
       } else {
         this.stillMs = 0;

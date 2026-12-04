@@ -27,7 +27,7 @@ GitHub 로그인 없이 누구나 열 수 있습니다. 2026-11-24에 배포 성
 | 금지된 방송 | 접근·손동작에 반응하는 지역방송 |
 | 손돌바람 | 마이크로 불어 넣은 숨에 반응하는 밤 물길과 나룻배 |
 | [낯 FACELESS · 달걀귀신](https://jinwoon-bot.github.io/ghost-exhibitions/works/faceless/) | 관객의 얼굴이 달걀귀신에게 서서히 나타남 · [운영 안내](docs/FACELESS_EXHIBIT.md) |
-| [벽 속의 사람 · 귀신 군집](https://jinwoon-bot.github.io/ghost-exhibitions/#ghost-crowd) | 관객을 따라 좌우로 돌고, 멈추면 집결하며, 떠나면 흰 벽 안으로 가라앉음 |
+| [벽 속의 사람 · 귀신 군집](https://jinwoon-bot.github.io/ghost-exhibitions/#ghost-crowd) | 관객의 새 위치에 파도처럼 드러났다 사라지는 군집. 멈추면 집결 |
 
 **벽 속의 사람 · 귀신 군집**을 열고 웹캠을 허용하세요. 빈 공간에서 작품 화면을 클릭한 뒤 `C`를 누르면 배경을 잡습니다. `F`로 작품만 전체화면에 띄울 수 있습니다. [카메라 없이 마우스로 시연](https://jinwoon-bot.github.io/ghost-exhibitions/works/ghost-crowd/?demo=1)
 

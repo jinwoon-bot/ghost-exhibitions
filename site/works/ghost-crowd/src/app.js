@@ -50,7 +50,7 @@ function render(now) {
   if (finalVideoMode) {
     ctx.fillStyle = CONFIG.visual.wallColor;
     ctx.fillRect(0, 0, width, height);
-    videos.draw(ctx, state, width, height, now);
+    videos.draw(ctx, state, width, height, now, deltaMs);
   } else {
     wall.render(ctx, width, height, state, now, CONFIG.visual, CONFIG.visual.mode === "procedural");
     if (CONFIG.visual.mode === "cinematic-stills") stills.draw(ctx, state, width, height, now);
@@ -63,6 +63,7 @@ function render(now) {
       `source: ${tracking.source}`,
       `scene: ${state.scene}  direction: ${state.direction}`,
       finalVideoMode ? `videos: ${videos.readyCount}/${Object.keys(CONFIG.finalVideo).length}  playback: ${videos.followPhase || state.scene}` : `visual: ${CONFIG.visual.mode}`,
+      finalVideoMode && videos.followPhase ? `wave: ${Math.round(videos.waveLevel * 100)}%` : "",
       `presence: ${tracking.present}  confidence: ${tracking.confidence.toFixed(2)}`,
       `x: ${tracking.x.toFixed(3)}  visible-x: ${state.x.toFixed(3)}`,
       `movement: ${tracking.movement.toFixed(4)}`,

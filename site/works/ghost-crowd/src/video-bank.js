@@ -1,4 +1,5 @@
 import { followPlayback } from "./follow-playback.js";
+import { waveOpacity, wavePeriodMs } from "./wave.js";
 
 export class VideoBank {
   constructor(sources) {
@@ -9,6 +10,9 @@ export class VideoBank {
     this.changedAt = 0;
     this.followStarted = false;
     this.followPhase = "";
+    this.waveTime = wavePeriodMs * 0.76;
+    this.waveDirection = 1;
+    this.waveLevel = 0;
     this.layer = document.createElement("canvas");
     this.layer.width = 960;
     this.layer.height = 540;
@@ -70,16 +74,32 @@ export class VideoBank {
     layer.globalCompositeOperation = "destination-in";
     layer.drawImage(this.mask, 0, 0);
 
+    const following = Boolean(clip.options.cues);
+    let surge = 0;
+    if (following) {
+      const gradient = layer.createLinearGradient(0, 0, lw, 0);
+      this.waveLevel = 0;
+      for (let index = 0; index <= 12; index += 1) {
+        const position = index / 12;
+        const opacity = waveOpacity(this.waveTime, position, this.waveDirection);
+        gradient.addColorStop(position, `rgba(0,0,0,${opacity})`);
+        this.waveLevel = Math.max(this.waveLevel, opacity);
+      }
+      layer.fillStyle = gradient;
+      layer.fillRect(0, 0, lw, lh);
+      surge = Math.sin(2 * Math.PI * this.waveTime / wavePeriodMs) * this.waveDirection * 0.041;
+    }
+
     const drawWidth = Math.min(width, height * 16 / 9) * 0.94;
     const drawHeight = drawWidth * 9 / 16;
-    const offset = (x - 0.5) * Math.min(width, drawWidth) * 0.62;
+    const offset = ((x - 0.5) * 0.62 + surge) * drawWidth;
     ctx.save();
     ctx.globalAlpha = opacity;
     ctx.drawImage(this.layer, (width - drawWidth) / 2 + offset, (height - drawHeight) / 2, drawWidth, drawHeight);
     ctx.restore();
   }
 
-  draw(ctx, state, width, height, now) {
+  draw(ctx, state, width, height, now, deltaMs) {
     const follow = this.clips.get("following");
     const phase = this.active === follow
       ? followPlayback(follow.video.currentTime, state.direction, follow.options.cues)
@@ -98,9 +118,13 @@ export class VideoBank {
         if (name !== "following") {
           next.video.currentTime = 0;
           next.video.play().catch(() => {});
-        } else if (!this.followStarted) {
-          next.video.currentTime = state.direction === "left" ? next.options.cues.left : 0;
-          this.followStarted = true;
+        } else {
+          this.waveTime = wavePeriodMs * 0.76;
+          this.waveDirection = state.direction === "left" ? -1 : 1;
+          if (!this.followStarted) {
+            next.video.currentTime = state.direction === "left" ? next.options.cues.left : 0;
+            this.followStarted = true;
+          }
         }
       }
     }
@@ -108,11 +132,15 @@ export class VideoBank {
       this.previous = null;
       this.followStarted = false;
       this.followPhase = "";
+      this.waveLevel = 0;
       return;
     }
 
     const { video, options } = next;
     if (name === "following") {
+      const direction = state.direction === "left" ? -1 : 1;
+      this.waveDirection += (direction - this.waveDirection) * (1 - Math.exp(-deltaMs / 420));
+      this.waveTime = (this.waveTime + deltaMs) % wavePeriodMs;
       const playback = followPlayback(video.currentTime, state.direction, options.cues);
       this.followPhase = playback.phase;
       if (playback.rate === 0) {
@@ -126,6 +154,7 @@ export class VideoBank {
       }
     } else {
       this.followPhase = "";
+      this.waveLevel = 0;
     }
     if (options.holdAt !== undefined && video.currentTime >= options.holdAt) video.pause();
     const mix = Math.min(1, (now - this.changedAt) / 380);
