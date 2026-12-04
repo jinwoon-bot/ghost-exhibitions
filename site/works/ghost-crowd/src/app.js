@@ -1,147 +1,177 @@
 import { CONFIG } from "./config.js";
-import { MotionTracker } from "./motion-tracker.js?v=operator-1";
-import { ExperienceState } from "./state-machine.js";
-import { ProceduralWall } from "./procedural-wall.js";
-import { VideoBank } from "./video-bank.js?v=operator-1";
-import { StillBank } from "./still-bank.js";
 import { CameraInput } from "./camera.js";
+import { MotionTracker } from "./motion-tracker.js?v=operator-1";
 import { OperatorPanel } from "./operator-panel.js";
 import { loadSettings } from "./operator-settings.js";
+import { Audience, simulatedAudience } from "./audience.js";
+import { PoseCamera } from "./pose-camera.js";
+import { Membrane } from "./membrane.js";
+import { WallAudio } from "./wall-audio.js";
 
-const canvas = document.querySelector("#wall");
-const camera = document.querySelector("#camera");
-const debugPanel = document.querySelector("#debug");
-const debugReadout = document.querySelector("#debug-readout");
+const $ = (id) => document.getElementById(id);
+const canvas = $("wall");
 const ctx = canvas.getContext("2d", { alpha: false });
-const tracker = new MotionTracker(camera, { ...CONFIG.tracking });
-const behavior = new ExperienceState({ ...CONFIG.behavior });
-const wall = new ProceduralWall();
-const videos = new VideoBank(CONFIG.finalVideo);
-const stills = new StillBank(CONFIG.cinematicStills);
+const video = $("camera");
+const tracker = new MotionTracker(video, { ...CONFIG.tracking });
+const wall = new Membrane();
+const audience = new Audience();
+const sound = new WallAudio();
 const params = new URLSearchParams(location.search);
 const settings = loadSettings();
+const demo = params.get("demo");
+if (demo !== null) {
+  settings.inputMode = demo === "3" ? "simulation" : "mouse";
+}
+let prefs = settings;
 let operator;
-const cameraInput = new CameraInput(camera, (info) => {
+let debug = params.has("debug");
+let keyboardOn = false;
+let keyboardX = 0.5;
+let lastFrame = -Infinity;
+let elapsed = 0;
+let meter = 60;
+let quality = 1;
+let sampleAt = -Infinity;
+let nextPointerAt = 0;
+let lastSource = "";
+let cameraMessage = "대기";
+const clamp = (x) => Math.max(0, Math.min(1, x));
+
+const pose = new PoseCamera((detections, now) => {
+  if (prefs.inputMode !== "camera" || keyboardOn || !video.srcObject) return;
+  const mapX = (x) => {
+    const position = prefs.mirrorCamera ? 1 - x : x;
+    return clamp((position * 100 - prefs.cameraLeft) / (prefs.cameraRight - prefs.cameraLeft));
+  };
+  audience.ingest(detections.map((d) => ({ ...d, x: mapX(d.x) })), now, prefs.people);
+  sampleAt = now;
+});
+const camera = new CameraInput(video, (info) => {
   tracker.setCamera(info.status);
+  pose.reset();
+  cameraMessage = info.status;
+  if (info.status === "live") pose.start();
   operator?.cameraChanged(info);
 });
-function applySettings(values, old) {
-  const cropKeys = ["cropLeft", "cropRight", "cropTop", "cropBottom", "mirrorCamera"];
-  for (const key of [...cropKeys, "pixelDifference", "compensateLight"]) tracker.config[key] = values[key];
+
+function apply(values, old) {
+  prefs = values;
+  const crop = ["cropLeft", "cropRight", "cropTop", "cropBottom", "mirrorCamera"];
+  for (const key of [...crop, "compensateLight", "pixelDifference"]) tracker.config[key] = values[key];
   tracker.config.presenceRatio = values.presencePercent / 100;
-  if (old && cropKeys.some((key) => old[key] !== values[key])) tracker.recaptureBackground();
-  behavior.config.gatherAfterStillMs = values.gatherSeconds * 1000;
-  behavior.config.stillMovementThreshold = values.stillSensitivity;
-  behavior.config.followSmoothing = values.followSmoothing;
-  videos.placement = values;
+  if (old && [...crop, "cameraLeft", "cameraRight"].some((key) => old[key] !== values[key])) {
+    tracker.recaptureBackground();
+    pose.reset();
+  }
+  if (old && old.inputMode !== values.inputMode) {
+    keyboardOn = false;
+    if (values.inputMode === "camera") void camera.start(values);
+    else camera.stop();
+  }
 }
-applySettings(settings);
-operator = new OperatorPanel(cameraInput, tracker, settings, applySettings);
+apply(settings);
+operator = new OperatorPanel(camera, tracker, settings, apply, () => {
+  if (prefs.inputMode === "camera") void camera.start(prefs);
+  else operator.updateSettings({ ...prefs, inputMode: "camera" });
+});
+async function toggleSound() {
+  const enabled = await sound.toggle();
+  $("sound-toggle").textContent = enabled ? "전시 사운드 끄기" : "전시 사운드 켜기";
+  $("sound-toggle").setAttribute("aria-pressed", String(enabled));
+}
+$("sound-toggle").addEventListener("click", () => void toggleSound());
 if (params.has("settings")) operator.show(true);
-let debug = params.has("debug");
-let lastFrame = performance.now();
-let width = 0;
-let height = 0;
-let manualPresence = false;
-let manualX = 0.5;
-let manualMoveUntil = 0;
-const finalVideoMode = CONFIG.visual.mode === "final-video";
-document.documentElement.classList.toggle("white-wall", finalVideoMode);
+if (prefs.inputMode === "camera") void camera.start(prefs);
+else camera.stop();
+void wall.load().then(() => {
+  operator.setGhosts(wall.assets);
+  operator.linkVideoInputs(wall.assets, (id, file) => wall.useLocalVideo(id, file));
+});
 
-function resize() {
-  const scale = Math.min(devicePixelRatio || 1, CONFIG.visual.renderScaleMax);
-  width = Math.max(1, Math.round(innerWidth * scale));
-  height = Math.max(1, Math.round(innerHeight * scale));
-  if (canvas.width !== width || canvas.height !== height) {
-    canvas.width = width;
-    canvas.height = height;
+function input(now, tracking) {
+  const activePose = prefs.inputMode === "camera" && cameraMessage === "live"
+    && pose.status !== "error" && tracking.status !== "stalled" && !keyboardOn;
+  if (activePose) void pose.sample(video, prefs, now);
+  if (activePose && pose.status === "ready" && now - sampleAt < 1300) return "pose";
+  if (now < nextPointerAt) return lastSource;
+  nextPointerAt = now + 70;
+  if (keyboardOn) {
+    audience.ingest([{ x: keyboardX, y: 0.5 }], now, 1);
+    return "keyboard";
   }
+  if (prefs.inputMode === "simulation") {
+    audience.ingest(simulatedAudience(elapsed * 1000, prefs.people), now, prefs.people);
+    return "simulation";
+  }
+  if (activePose && pose.status !== "error") return "pose 준비 중";
+  if (tracking.present) audience.ingest([{ x: tracking.x, y: 0.5 }], now, 1);
+  return tracking.source;
 }
 
-function render(now) {
-  resize();
-  const deltaMs = Math.min(100, now - lastFrame);
+function frame(now) {
+  requestAnimationFrame(frame);
+  const interval = 1000 / prefs.renderFps;
+  if (now - lastFrame < interval - 1.8) return;
+  const dt = Number.isFinite(lastFrame) ? Math.min(0.066, (now - lastFrame) / 1000) : 0.016;
   lastFrame = now;
-  let tracking = tracker.analyze(now);
-  if (manualPresence) tracking = {
-    ...tracking, present: true, confidence: 1, x: manualX,
-    movement: now < manualMoveUntil ? 0.05 : 0, source: "manual",
-  };
-  const state = behavior.update(tracking, deltaMs);
-
-  if (finalVideoMode) {
-    ctx.fillStyle = CONFIG.visual.wallColor;
-    ctx.fillRect(0, 0, width, height);
-    videos.draw(ctx, state, width, height, now, deltaMs);
-  } else {
-    wall.render(ctx, width, height, state, now, CONFIG.visual, CONFIG.visual.mode === "procedural");
-    if (CONFIG.visual.mode === "cinematic-stills") stills.draw(ctx, state, width, height, now);
+  elapsed += dt;
+  meter += ((1 / dt) - meter) * 0.04;
+  const targetQuality = meter < 34 && prefs.renderFps === 60 ? 0.75 : 1;
+  quality += (targetQuality - quality) * 0.02;
+  const density = Math.min(devicePixelRatio || 1, 1920 / innerWidth, 1080 / innerHeight, 1.5);
+  const w = Math.max(1, Math.round(innerWidth * density * (quality < 0.82 ? 0.75 : 1)));
+  const h = Math.max(1, Math.round(innerHeight * density * (quality < 0.82 ? 0.75 : 1)));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
   }
-
-  if (debug) {
-    debugPanel.hidden = false;
-    debugReadout.value = [
-      `camera: ${tracking.status}`,
-      `source: ${tracking.source}`,
-      `scene: ${state.scene}  direction: ${state.direction}`,
-      finalVideoMode ? `videos: ${videos.readyCount}/${Object.keys(CONFIG.finalVideo).length}  playback: ${videos.followPhase || state.scene}` : `visual: ${CONFIG.visual.mode}`,
-      finalVideoMode && videos.followPhase ? `wave: ${Math.round(videos.waveLevel * 100)}%` : "",
-      `presence: ${tracking.present}  confidence: ${tracking.confidence.toFixed(2)}`,
-      `x: ${tracking.x.toFixed(3)}  visible-x: ${state.x.toFixed(3)}`,
-      `movement: ${tracking.movement.toFixed(4)}`,
-      `foreground: ${(tracking.foregroundRatio * 100).toFixed(2)}%`,
-      `still: ${(state.stillMs / 1000).toFixed(1)}s  gather: ${state.gather.toFixed(2)}`,
-      "",
-      "H settings · D debug · C background · F fullscreen",
-      "SPACE manual presence · ← → position",
-    ].join("\n");
-  } else {
-    debugPanel.hidden = true;
-  }
+  const tracking = tracker.analyze(now);
+  lastSource = input(now, tracking);
+  const tracks = audience.step(now, dt, prefs);
+  wall.draw(ctx, w, h, tracks, prefs, elapsed);
+  sound.update(tracks, elapsed, prefs.soundLevel);
   operator.render(now);
-  requestAnimationFrame(render);
+  $("debug").hidden = !debug;
+  if (debug) {
+    $("debug-readout").value = [
+      `camera: ${tracking.status} / pose: ${pose.status}`,
+      `input: ${lastSource} / ${Math.round(meter)} fps / assets: ${wall.readyCount} / video: ${wall.videoCount ?? 0}`,
+      `audience: ${tracks.length}`,
+      `sound: ${sound.enabled ? "on" : "off"} · ${(sound.peak() * 100).toFixed(1)}%`,
+      ...tracks.map((t) => `#${t.id} · ${t.state} · x: ${t.x.toFixed(2)} · slot ${t.slot + 1}`),
+      "H 설정 · D 진단 · C 빈 화면 · F 전체화면 · S 사운드",
+      "Space 가상 관객 · ← → 이동",
+    ].join("\n");
+  }
 }
 
-window.addEventListener("keydown", async (event) => {
-  const key = event.key.toLowerCase();
-  if (key === "escape" && !operator.element.hidden) {
-    operator.show(false);
-    return;
-  }
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !operator.element.hidden) operator.show(false);
   if (event.target.closest?.("input, select, textarea, button")) return;
-  if (key === "h" && !event.repeat) {
-    operator.show(operator.element.hidden);
-    return;
-  }
-  if (key === "d") debug = !debug;
+  const key = event.key.toLowerCase();
+  if (key === "h" && !event.repeat) operator.show(operator.element.hidden);
+  if (key === "d" && !event.repeat) debug = !debug;
+  if (key === "s" && !event.repeat) void toggleSound();
   if (key === "c") tracker.recaptureBackground();
-  if (key === "f" && !document.fullscreenElement) await document.documentElement.requestFullscreen().catch(() => {});
+  if (key === "f" && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
   if ((event.code === "Space" || event.key === " ") && !event.repeat) {
     event.preventDefault();
-    manualPresence = !manualPresence;
+    keyboardOn = !keyboardOn;
   }
-  if (manualPresence && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+  if (keyboardOn && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
     event.preventDefault();
-    manualX = Math.max(0.05, Math.min(0.95, manualX + (event.key === "ArrowLeft" ? -0.08 : 0.08)));
-    manualMoveUntil = performance.now() + 260;
+    keyboardX = clamp(keyboardX + (event.key === "ArrowLeft" ? -0.055 : 0.055));
   }
 });
-
-window.addEventListener("dblclick", (event) => {
-  if (operator.element.contains(event.target)) return;
-  document.documentElement.requestFullscreen?.().catch(() => {});
+canvas.addEventListener("dblclick", () => document.documentElement.requestFullscreen?.().catch(() => {}));
+let resume = false;
+addEventListener("pagehide", (event) => {
+  resume = event.persisted && camera.enabled;
+  camera.stop();
+  pose.stop();
+  sound.mute();
 });
-
-if (params.has("demo")) cameraInput.stop();
-else void cameraInput.start(settings);
-let resumeCamera = false;
-window.addEventListener("pagehide", (event) => {
-  resumeCamera = event.persisted && cameraInput.enabled;
-  cameraInput.stop();
+addEventListener("pageshow", (event) => {
+  if (event.persisted && resume) void camera.start(prefs);
 });
-window.addEventListener("pageshow", (event) => {
-  if (event.persisted && resumeCamera) void cameraInput.start(operator.settings);
-});
-if (finalVideoMode) videos.load();
-else if (CONFIG.visual.mode === "cinematic-stills") void stills.load();
-requestAnimationFrame(render);
+requestAnimationFrame(frame);

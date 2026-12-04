@@ -3,16 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#e8effb" />
-    <title>벽 속의 사람 — PEOPLE IN THE WALL</title>
-    <link rel="stylesheet" href="./styles.css?v=operator-1" />
+    <meta name="theme-color" content="#ffffff" />
+    <title>벽 속의 사람 — BEHIND THE WALL</title>
+    <link rel="stylesheet" href="./styles.css?v=behind-wall-1" />
   </head>
   <body>
     <main id="installation" aria-label="벽 속의 사람 인터랙티브 미디어아트">
       <canvas id="wall" aria-hidden="true"></canvas>
       <video id="camera" playsinline muted aria-hidden="true"></video>
       <aside id="debug" hidden>
-        <strong>PEOPLE IN THE WALL / SENSOR</strong>
+        <strong>BEHIND THE WALL / SENSOR</strong>
         <output id="debug-readout">starting…</output>
       </aside>
       <section id="operator" aria-labelledby="operator-title" tabindex="-1" hidden>
@@ -35,8 +35,21 @@
             <button type="button" id="capture-background">빈 화면 학습</button>
           </div>
         </fieldset>
+        <fieldset>
+          <legend>입력과 군집</legend>
+          <label>입력 모드 <select id="inputMode"><option value="camera">웹캠</option><option value="mouse">마우스</option><option value="simulation">가상 관객</option></select></label>
+          <label>첫 번째 군집 <select id="ghost1"></select></label>
+          <label>두 번째 군집 <select id="ghost2"></select></label>
+          <label>세 번째 군집 <select id="ghost3"></select></label>
+        </fieldset>
         <div id="operator-tuning"></div>
+        <fieldset>
+          <legend>영상 소스 교체</legend>
+          <div id="asset-inputs"></div>
+          <p id="asset-status" role="status">MP4를 열면 선택한 군집에서 재생합니다. 파일은 이 창에서만 사용합니다.</p>
+        </fieldset>
         <label class="check"><input id="compensateLight" type="checkbox">화면 전체의 밝기 변화 보정</label>
+        <div class="operator-actions"><button id="sound-toggle" type="button" aria-pressed="false">전시 사운드 켜기</button></div>
         <p class="operator-tip">멀리서 놓치면 밝기 차이 기준과 최소 감지 면적을 낮추세요. 반응이 너무 잦으면 두 값을 올리거나 통로 외 영역을 잘라내세요.</p>
         <div class="operator-actions">
           <button type="button" id="operator-reset">기본값 복원</button>
@@ -44,6 +57,6 @@
         </div>
       </section>
     </main>
-    <script type="module" src="./src/app.js?v=operator-1"></script>
+    <script type="module" src="./src/app.js?v=behind-wall-1"></script>
   </body>
 </html>

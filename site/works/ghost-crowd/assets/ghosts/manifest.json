@@ -1,0 +1,5 @@
+[
+  {"id":"won-gwi","title":"원귀 군집","reference":"won-gwi/reference.png","size":0.54,"wave":0.78,"motion":{"loop":"won-gwi/local-study.mp4"}},
+  {"id":"hands","title":"손 군집","reference":"hands/reference.png","size":0.51,"wave":0.96,"motion":{"loop":"hands/local-study.mp4"}},
+  {"id":"dalgyal","title":"달걀귀신 군집","reference":"dalgyal/reference.png","size":0.55,"wave":0.69,"motion":{"loop":"dalgyal/local-study.mp4"}}
+]

@@ -3,7 +3,7 @@ import { defaults, sanitizeSettings, saveSettings, tuningGroups } from "./operat
 const byId = (id) => document.getElementById(id);
 
 export class OperatorPanel {
-  constructor(camera, tracker, settings, apply) {
+  constructor(camera, tracker, settings, apply, onConnect = null) {
     this.camera = camera;
     this.tracker = tracker;
     this.settings = settings;
@@ -20,7 +20,10 @@ export class OperatorPanel {
 
     this.element.addEventListener("change", (event) => this.change(event.target));
     byId("operator-close").addEventListener("click", () => this.show(false));
-    byId("camera-connect").addEventListener("click", () => void this.camera.start(this.settings));
+    byId("camera-connect").addEventListener("click", () => {
+      if (onConnect) onConnect();
+      else void this.camera.start(this.settings);
+    });
     byId("camera-stop").addEventListener("click", () => this.camera.stop());
     byId("camera-refresh").addEventListener("click", () => void this.refreshDevices());
     byId("capture-background").addEventListener("click", () => this.tracker.recaptureBackground());
@@ -57,6 +60,32 @@ export class OperatorPanel {
     }
   }
 
+  setGhosts(assets) {
+    for (const key of ["ghost1", "ghost2", "ghost3"]) {
+      byId(key).replaceChildren(...assets.map(({ id, title }) => new Option(title, id)));
+    }
+    this.updateInputs();
+  }
+
+  linkVideoInputs(assets, useVideo) {
+    const root = byId("asset-inputs");
+    root.replaceChildren();
+    for (const asset of assets) {
+      const label = document.createElement("label");
+      label.textContent = asset.title;
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "video/mp4,video/webm,.mp4,.webm";
+      label.append(input);
+      input.addEventListener("change", () => {
+        const file = input.files[0];
+        if (!file || !useVideo(asset.id, file)) return;
+        byId("asset-status").textContent = `${asset.title} · ${file.name} 재생 소스로 선택됨`;
+      });
+      root.append(label);
+    }
+  }
+
   change(input) {
     const key = input.id;
     if (!Object.hasOwn(defaults, key)) return;
@@ -86,7 +115,9 @@ export class OperatorPanel {
     for (const [key, value] of Object.entries(this.settings)) {
       const input = byId(key);
       if (input.type === "checkbox") input.checked = value;
-      else input.value = value;
+      else if (input.options?.length && !Array.from(input.options).some((option) => option.value === String(value))) {
+        input.value = input.options[0].value;
+      } else input.value = value;
     }
     const { cropTop, cropRight, cropBottom, cropLeft } = this.settings;
     this.region.style.inset = `${cropTop}% ${cropRight}% ${cropBottom}% ${cropLeft}%`;
