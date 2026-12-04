@@ -172,9 +172,11 @@ button:disabled{opacity:.5}
 @media(prefers-reduced-motion:reduce){.crt::after{opacity:calc(var(--scan-alpha,.23) * .5)}}
 
 #power-off{background:#010101;z-index:12;display:grid;place-items:center;pointer-events:none}
-#power-off span{width:86%;height:3px;background:#d9e8df;box-shadow:0 0 14px #c3dcc8;opacity:0}
-#power-off.on span{animation:crt-power-off .46s ease-in forwards}
-@keyframes crt-power-off{0%{opacity:.8;transform:scaleX(1)} 60%{opacity:.58;transform:scaleX(.055)} 100%{opacity:0;transform:scaleX(0)}}
+#power-off.on{animation:crt-cut 1.45s steps(1,end) forwards}
+#power-off span{width:45%;height:1px;background:#a3aaa0;opacity:0}
+#power-off.on span{animation:crt-trace .65s linear forwards}
+@keyframes crt-cut{0%{background:transparent} 31.7%,100%{background:#010101}}
+@keyframes crt-trace{0%,70%{opacity:0;transform:scaleX(1)} 72%{opacity:.38} 100%{opacity:0;transform:scaleX(.01)}}
 @media(prefers-reduced-motion:reduce){#power-off.on span{animation:none}}
 .music-box-credit{font-size:.72rem;opacity:.64;padding:.4rem;text-align:center}
 .music-box-credit a{color:inherit}

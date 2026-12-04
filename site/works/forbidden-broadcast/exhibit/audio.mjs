@@ -177,8 +177,9 @@ export class BroadcastAudio {
     this.cancelCues();
     const now = this.context.currentTime;
     if (phase === 'poweroff') {
-      this.tone(now, .24, 1180, 68, .17, 'triangle');
-      this.texture(now, .16, 1850, 370, 1.1, .16, .005);
+      this.texture(now, .22, 1620, 850, .9, .13, .011);
+      this.texture(now + .19, .25, 1330, 470, 1.25, .18, .017);
+      this.texture(now + .42, .075, 460, 260, .75, .13, .005);
     }
     if (phase === 'intrusion') {
       this.tone(now, .17, 72, 58, .105, 'triangle');
