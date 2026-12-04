@@ -25,6 +25,7 @@
     assets/wedding.mp3      혼례 음악 (반복 재생)
     assets/scare.mp3        귀신 변신 효과음
     assets/shutter.mp3      셔터음
+    assets/ghost-shutter.wav 촬영 순간 귀신 비명
     assets/v_start.mp3 / v3.mp3 / v2.mp3 / v1.mp3   안내 음성(사진 촬영을 시작합니다 / 셋 / 둘 / 하나) — 없으면 크롬 TTS
 
   [단축키]  S 관리자 설정창   F 전체화면   설정창에서 D 디버그, T 강제 리허설, R 연출 초기화
@@ -354,7 +355,7 @@ function hasRevealFrame(v){
   return !v.seeking&&v.readyState>=2&&time>=PHOTO_FRAME_T;
 }
 let weddingReady,weddingSource;
-["wedding","scare","shutter","v_start","v3","v2","v1"].forEach(k=>{
+["wedding","scare","shutter","ghost-shutter","v_start","v3","v2","v1"].forEach(k=>{
   const a = new Audio(); a.preload="auto";
   if(k==="wedding"){
     weddingSource=a;
@@ -363,7 +364,7 @@ let weddingReady,weddingSource;
       a.addEventListener("error",()=>resolve(),{once:true});
     });
   }else a.addEventListener("canplaythrough",()=>{ A.snd[k]=a; },{once:true});
-  a.src = `assets/${k}.mp3`;
+  a.src = k==="ghost-shutter" ? "assets/ghost-shutter.wav?v=long-scream" : `assets/${k}.mp3`;
 });
 async function waitForWeddingMusic(){
   let timer;
@@ -522,7 +523,11 @@ function playStudioCue(key,offset=0){
   else if(key==="c1"){
     stopMusic(); scareSound(); say("v1","하나...",{rate:.55,pitch:.1});
     audioStatus("얼굴 공개 · 효과음");
-  }else if(key==="shot"){ shutterSound(); audioStatus("셔터음"); }
+  }else if(key==="shot"){
+    shutterSound();
+    const voiced=playFile("ghost-shutter",.60);
+    audioStatus(voiced?"셔터음 · 귀신 비명":"셔터음");
+  }
 }
 
 /* ---------------- 카메라 + 포즈 ---------------- */
