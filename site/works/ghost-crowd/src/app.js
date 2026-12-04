@@ -1,8 +1,8 @@
 import { CONFIG } from "./config.js";
-import { MotionTracker } from "./motion-tracker.js";
+import { MotionTracker } from "./motion-tracker.js?v=operator-1";
 import { ExperienceState } from "./state-machine.js";
 import { ProceduralWall } from "./procedural-wall.js";
-import { VideoBank } from "./video-bank.js";
+import { VideoBank } from "./video-bank.js?v=operator-1";
 import { StillBank } from "./still-bank.js";
 import { CameraInput } from "./camera.js";
 import { OperatorPanel } from "./operator-panel.js";
