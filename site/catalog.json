@@ -108,5 +108,14 @@
     "input": "카메라 · 얼굴과 표정",
     "entry": "works/faceless/index.html",
     "standalone": true
+  },
+  {
+    "id": "ghost-crowd",
+    "title": "벽 속의 사람 · 귀신 군집",
+    "tagline": "당신이 방향을 바꾸면, 벽 속의 얼굴도 돌아선다.",
+    "description": "흰 천 너머의 군집이 관객을 따라 좌우로 흐르고, 관객이 멈추면 천 가까이 몰려옵니다.",
+    "input": "카메라 · 좌우 이동과 정지",
+    "entry": "works/ghost-crowd/index.html",
+    "roomNote": "웹캠 권한을 허용하고, 벽 화면을 클릭한 뒤 관객이 없는 상태에서 C를 눌러 배경을 잡으세요. 카메라 없이 마우스로도 체험할 수 있습니다."
   }
 ]

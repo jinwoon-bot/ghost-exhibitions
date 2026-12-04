@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#e8effb" />
+    <title>벽 속의 사람 — PEOPLE IN THE WALL</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main id="installation" aria-label="벽 속의 사람 인터랙티브 미디어아트">
+      <canvas id="wall" aria-hidden="true"></canvas>
+      <video id="camera" playsinline muted aria-hidden="true"></video>
+      <aside id="debug" hidden>
+        <strong>PEOPLE IN THE WALL / SENSOR</strong>
+        <output id="debug-readout">starting…</output>
+      </aside>
+    </main>
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>
