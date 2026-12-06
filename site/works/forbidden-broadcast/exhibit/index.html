@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>금지된 방송 · 실종 접수</title>
-  <link rel="stylesheet" href="style.css?v=operator-panel">
+  <link rel="stylesheet" href="style.css?v=face-overlay">
 </head>
 <body>
   <div id="television" class="television">
@@ -62,6 +62,10 @@
     <div class="speaker-grille" aria-hidden="true"></div>
   </aside>
   </div>
+  <section id="recognition-monitor" aria-label="운영용 인식 미리보기" hidden>
+    <canvas id="recognition-frame" width="960" height="540"></canvas>
+    <p id="recognition-readout">웹캠 연결 대기</p>
+  </section>
   <dialog id="operator" aria-labelledby="operator-title">
     <form method="dialog" class="operator-header">
       <h2 id="operator-title">방송 운영실</h2><button value="close">닫기</button>
@@ -94,6 +98,7 @@
       </section>
       <section data-operator-group="recognition" hidden>
         <h3>얼굴 검출</h3>
+        <label><input id="recognition-overlay" type="checkbox"> 왼쪽 화면에 인식 박스 표시</label>
         <label>원거리 얼굴 검출 <select id="face-scan"><option value="off">끔 · 전체 화면만</option><option value="target">자동 · 사람 머리 주변</option><option value="2x2">2×2 · 화면 분할</option><option value="3x2">3×2 · 화면 분할</option></select></label>
         <label>얼굴 신뢰도 <input id="faceConfidence" type="range" min=".32" max=".75" step=".01"><output id="faceConfidence-value"></output></label>
         <p class="hint">먼 얼굴이 작게 보이면 2×2부터 시험하세요. 신뢰도를 낮추면 오검출이 늘 수 있습니다.</p>
@@ -148,6 +153,6 @@
     음악 <a href="https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100417">Music Box Theme · Kevin MacLeod</a>
     · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · 발췌, 속도와 음색 조정, 레코드 잡음 추가
   </div>
-  <script type="module" src="app.mjs?v=operator-panel"></script>
+  <script type="module" src="app.mjs?v=face-overlay"></script>
 </body>
 </html>

@@ -54,6 +54,10 @@ let boot = performance.now(), lastFrame = 0, lastStatus = 0, lastAudio = 0, soun
 let intensity = 0, lastPhase = 'normal', nextClock = 0;
 let detectedAt = null, lastIdentMs = null, lastNoticeMs = null;
 let wakeLock = null, wakePending = false;
+let diagnosticSample = null, diagnosticHz = 0;
+const diagnostic = $('recognition-monitor');
+const diagnosticFrame = $('recognition-frame');
+const diagnosticContext = diagnosticFrame.getContext('2d');
 
 function loadSettings() {
   let data = {};
@@ -129,6 +133,11 @@ const face = new FaceInput(sample => {
 function receive({ candidates, luma: light, now }) {
   if (performance.now() - now > 760) return;
   luma = light;
+  if (diagnosticSample && now > diagnosticSample.at && now - diagnosticSample.at < 1400) {
+    const hz = 1000 / (now - diagnosticSample.at);
+    diagnosticHz = diagnosticHz ? diagnosticHz * .8 + hz * .2 : hz;
+  }
+  diagnosticSample = { at: now, candidates };
   const faces = candidates.filter(item => item.kind === 'face');
   const best = (faces.length ? faces : candidates).reduce((maximum, item) => !maximum || item.score > maximum.score ? item : maximum, null);
   prox.feed(now, best);
@@ -164,6 +173,8 @@ function receive({ candidates, luma: light, now }) {
 receive.count = 0;
 
 function clearObservation() {
+  diagnosticSample = null;
+  diagnosticHz = 0;
   latest = null;
   stableAt = 0;
   luma = null;
@@ -452,12 +463,71 @@ function syncFilm(time) {
   return true;
 }
 
+function renderRecognitionMonitor(now) {
+  const show = panel.open && $('recognition-overlay').checked;
+  if (!show) {
+    if (!diagnostic.hidden) {
+      diagnostic.hidden = true;
+      diagnosticContext.clearRect(0, 0, diagnosticFrame.width, diagnosticFrame.height);
+    }
+    return;
+  }
+  diagnostic.hidden = false;
+  const readout = $('recognition-readout');
+  if (!video.videoWidth || video.readyState < 2 || mode !== 'camera' || !camera.healthy(now)) {
+    diagnosticContext.clearRect(0, 0, diagnosticFrame.width, diagnosticFrame.height);
+    if (readout.textContent !== '웹캠 연결 대기') readout.textContent = '웹캠 연결 대기';
+    return;
+  }
+  const width = Math.min(video.videoWidth, 960);
+  const height = Math.round(width * video.videoHeight / video.videoWidth);
+  if (diagnosticFrame.width !== width || diagnosticFrame.height !== height) {
+    diagnosticFrame.width = width;
+    diagnosticFrame.height = height;
+  }
+  const ctx = diagnosticContext;
+  ctx.save();
+  if (settings.mirror) { ctx.translate(width, 0); ctx.scale(-1, 1); }
+  ctx.drawImage(video, 0, 0, width, height);
+  ctx.restore();
+  const fresh = diagnosticSample && now - diagnosticSample.at < 700;
+  const candidates = fresh ? diagnosticSample.candidates : [];
+  let faceCount = 0;
+  const fontSize = Math.max(13, Math.round(width * .022));
+  ctx.font = '600 ' + fontSize + 'px "Malgun Gothic", sans-serif';
+  ctx.lineWidth = Math.max(2, width / 400);
+  for (const candidate of candidates) {
+    const isFace = candidate.kind === 'face';
+    if (isFace) faceCount++;
+    const x = (settings.mirror ? 1 - candidate.x : candidate.x) * width;
+    const y = candidate.y * height;
+    const w = candidate.w * width, h = candidate.h * height;
+    const label = isFace ? '얼굴 · ' + (candidate.w * 100).toFixed(1) + '%' : '사람 영역';
+    const labelX = Math.max(0, Math.min(width - ctx.measureText(label).width - 10, x - w / 2));
+    const labelY = Math.max(fontSize + 6, y - h / 2);
+    const color = isFace ? '#f7ce82' : '#86d8cf';
+    ctx.strokeStyle = color;
+    ctx.setLineDash(isFace ? [] : [7, 5]);
+    ctx.strokeRect(x - w / 2, y - h / 2, w, h);
+    ctx.fillStyle = '#101615e8';
+    ctx.fillRect(labelX, labelY - fontSize - 6, ctx.measureText(label).width + 10, fontSize + 6);
+    ctx.fillStyle = color;
+    ctx.fillText(label, labelX + 5, labelY - 4);
+  }
+  ctx.setLineDash([]);
+  const summary = !fresh ? '분석 결과 지연' : faceCount ? '얼굴 ' + faceCount + '명' : candidates.length ? '사람 영역만 감지' : '감지 없음';
+  const text = summary + ' · ' + video.videoWidth + '×' + video.videoHeight +
+    (fresh && diagnosticHz ? ' · 분석 ' + diagnosticHz.toFixed(1) + ' FPS' : '');
+  if (readout.textContent !== text) readout.textContent = text;
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   if (document.hidden || !news) return;
   if (now - lastFrame < 29) return;
   const step = Math.min(.58, (now - (lastFrame || now)) / 1000);
   lastFrame = now;
+  renderRecognitionMonitor(now);
 
   if (mode === 'camera' && cameraWanted) {
     const live = camera.healthy(now);
@@ -588,6 +658,7 @@ $('sound-toggle').onclick = toggleAudio;
 $('fullscreen').onclick = full;
 $('mirror').onchange = e => { settings.mirror = e.target.checked; save(); };
 $('open-operator').onclick = operator;
+panel.addEventListener('close', () => renderRecognitionMonitor(performance.now()));
 const operatorTabs = panel.querySelectorAll('[data-operator-tab]');
 const operatorGroups = panel.querySelectorAll('[data-operator-group]');
 for (const tab of operatorTabs) {
