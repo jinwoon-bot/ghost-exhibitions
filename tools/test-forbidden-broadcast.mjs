@@ -1,3 +1,4 @@
+import { headRegion } from '../site/works/forbidden-broadcast/exhibit/detector.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Episode, PHOTO_DELAY, COPY } from '../site/works/forbidden-broadcast/exhibit/episode.mjs';
@@ -106,4 +107,13 @@ test('music box variant shows the center card and holds the completed notice bef
   for (let i = 0; i < 105; i++) tick(false);
   tick();
   assert.equal(episode.phase, 'lead');
+});
+
+test('head crops use source pixels, stay above the shoulders, and clamp at frame edges', () => {
+  const center = headRegion({ x: .5, y: .55, w: .15 }, 1920, 1080);
+  assert.ok(Math.abs(center.x + center.size / 2 - 960) <= .5);
+  assert.ok(center.y < 594 && center.y + center.size > 594);
+  const edge = headRegion({ x: .99, y: .1, w: .25 }, 640, 480);
+  assert.equal(edge.x + edge.size, 640);
+  assert.equal(edge.y, 0);
 });

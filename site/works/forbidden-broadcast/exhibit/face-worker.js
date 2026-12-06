@@ -1,4 +1,6 @@
 let face;
+let cropFace;
+let cropCanvas;
 let pose;
 let poseLoading;
 let sampleCanvas;
@@ -74,7 +76,16 @@ async function initialize() {
   sampleCanvas = new OffscreenCanvas(32, 24);
   sampleContext = sampleCanvas.getContext('2d', { willReadFrequently: true });
   self.postMessage({ type: 'ready' });
-  poseLoading = () => getPose(files, lib);
+  poseLoading = async () => {
+    await getPose(files, lib);
+    try {
+      cropFace = await lib.FaceLandmarker.createFromOptions(files, {
+        baseOptions: { modelAssetPath: asset('models/face_landmarker.task'), delegate: 'CPU' },
+        runningMode: 'IMAGE', numFaces: 1, minFaceDetectionConfidence: .42, minFacePresenceConfidence: .48,
+      });
+      self.postMessage({ type: 'crop-ready' });
+    } catch {}
+  };
 }
 
 self.onmessage = async ({ data }) => {
@@ -89,7 +100,7 @@ self.onmessage = async ({ data }) => {
     if (start) await start();
     return;
   }
-  const { bitmap, now, lowLight } = data;
+  const { bitmap, now, lowLight, crop, region } = data;
   try {
     if (!face || now <= lastFace) {
       self.postMessage({ type: 'skip' });
@@ -109,6 +120,19 @@ self.onmessage = async ({ data }) => {
       input = gainCanvas;
     }
     const faces = luma > 3.5 ? boxes(face.detectForVideo(input, now).faceLandmarks) : [];
+    if (!faces.length && crop && cropFace && luma > 3.5) {
+      try {
+        cropCanvas ??= new OffscreenCanvas(320, 320);
+        const ctx = cropCanvas.getContext('2d');
+        ctx.filter = lowLight && luma < 82 ? 'brightness(' + Math.min(2.75, 93 / luma) + ')' : 'none';
+        ctx.drawImage(crop, 0, 0);
+        for (const faceBox of boxes(cropFace.detect(cropCanvas).faceLandmarks)) {
+          const w = faceBox.w * region.w;
+          faces.push({ ...faceBox, x: region.x + faceBox.x * region.w, y: region.y + faceBox.y * region.h,
+            w, h: faceBox.h * region.h, score: w });
+        }
+      } catch {}
+    }
     if (faces.length) fallback = null;
     if (pose && lowLight && !faces.length && now - lastPose >= 180 && luma > 3.5) {
       lastPose = now;
@@ -120,6 +144,8 @@ self.onmessage = async ({ data }) => {
     self.postMessage({ type: 'frame-error', message: error.message });
   } finally {
     bitmap?.close();
+    crop?.close();
+    cropCanvas?.getContext('2d').clearRect(0, 0, 320, 320);
     if (gainCanvas) gainContext.clearRect(0, 0, gainCanvas.width, gainCanvas.height);
     sampleContext?.clearRect(0, 0, 32, 24);
   }

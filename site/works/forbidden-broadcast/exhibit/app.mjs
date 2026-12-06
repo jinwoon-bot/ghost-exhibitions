@@ -1,5 +1,5 @@
 import { Camera } from '../src/camera.mjs';
-import { FaceInput } from './detector.mjs';
+import { FaceInput } from './detector.mjs?v=face-recovery';
 import { COPY, PHOTO_DELAY, NOTICE_READ_HOLD, POWER_OFF_SIGNAL, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=mimic-tail';
 import { BroadcastAudio } from './audio.mjs?v=jangsan-cut';
 import { NewsPicture, SignalPicture, clearPhoto, drawCover, loadImage, webcamPortrait } from './visual.mjs?v=portrait-echo';
@@ -208,15 +208,14 @@ function scene(id, visible) {
   if (layer.getAttribute('aria-hidden') !== hidden) layer.setAttribute('aria-hidden', hidden);
 }
 
-function lockPortrait(now) {
+function lockPortrait(now, waitForFace) {
   if (portraitLocked) return;
-  portraitLocked = true;
   const canUseFace = mode === 'camera' && !manual && $('allow-face').checked;
   let image = !canUseFace || customFallback ? fallback : null;
   let kind = image ? 'fallback' : 'unverified';
   if (canUseFace) {
-    const seen = subject?.kind === 'face' && now - subject.now < 335 &&
-      (luma === null || luma >= 19) && video.readyState >= 2 && camera.healthy(now);
+    const seen = subject?.kind === 'face' && now - subject.now < 540 &&
+      (luma === null || luma >= 12) && video.readyState >= 2 && camera.healthy(now);
     if (seen) {
       try {
         image = webcamPortrait(video, subject, settings.mirror, settings.lowLight ? luma : 95);
@@ -225,6 +224,8 @@ function lockPortrait(now) {
       } catch {}
     }
   }
+  if (canUseFace && kind !== 'audience' && waitForFace) return;
+  portraitLocked = true;
   subject = null;
   if (image) {
     const photo = portrait.getContext('2d');
@@ -515,7 +516,7 @@ function frame(now) {
   screen.toggleAttribute('data-dropout', interrupted);
   trackVerticalSync(now / 1000, phase === 'intrusion' || losingSignal ? age : -1);
   if (phase === 'notice') {
-    if (age >= PHOTO_DELAY) lockPortrait(now);
+    if (age >= PHOTO_DELAY) lockPortrait(now, age < Math.min(2.55, duration - .6));
     playPortraitEcho(now, age);
     type(age, duration - (musicBox ? NOTICE_READ_HOLD : 0));
   }
