@@ -193,3 +193,27 @@ button:disabled{opacity:.5}
   97%,100%{transform:translateY(14%)}
 }
 @media(prefers-reduced-motion:reduce){#screen[data-phase=poweroff] #notice.on{animation:none}}
+
+/* Keep the live broadcast beside the controls on an operator monitor. */
+body{--operator-width:clamp(23rem,33vw,31rem)}
+body:has(#operator[open]){padding-right:var(--operator-width)}
+body:has(#operator[open]) .television{width:min(calc(100vw - var(--operator-width) - 1.5rem),149dvh,1250px)}
+body:has(#operator[open]) .television[data-cabinet=off]{width:min(calc(100vw - var(--operator-width)),calc(100dvh * 4 / 3))}
+#operator[open]{position:fixed;inset:0 0 0 auto;margin:0;width:var(--operator-width);max-width:100vw;max-height:none;height:100dvh;display:grid;grid-template-rows:auto auto auto minmax(0,1fr);border:0;border-left:1px solid #546159;border-radius:0;background:#151a18;box-shadow:-12px 0 45px #0006;overflow:hidden;z-index:30}
+.operator-status{padding:.65rem 1rem;min-height:2.5rem;color:#b9d5c8;background:#101614;font-size:.81rem;overflow-wrap:anywhere}
+.operator-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:#171d19;border-bottom:1px solid #39483f}
+.operator-tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;color:#aebbb2;min-height:2.8rem;background:transparent}
+.operator-tabs button[aria-pressed=true]{color:#f1d7a5;border-bottom-color:#d5ab69;background:#252b25}
+.operator-body{overflow:auto;overscroll-behavior:contain;padding:.8rem 1rem 1.5rem}
+.operator-body h3{color:#c4ddd0}
+.operator-body label:has(input[type=range]){display:grid;grid-template-columns:minmax(7.25rem,auto) minmax(0,1fr) 3.5rem;gap:.6rem;min-height:2.1rem}
+.operator-body input[type=range]{width:100%;min-width:0;accent-color:#80bdab}
+.operator-body label output{text-align:right;color:#f0c786;font-variant-numeric:tabular-nums}
+.operator-body .hint{color:#aebdb4}
+.operator-actions{padding-bottom:.25rem}
+@media(max-width:760px){
+  body{--operator-width:min(25rem,100vw)}
+  body:has(#operator[open]){padding-right:0}
+  body:has(#operator[open]) .television{width:min(95vw,149dvh,1250px)}
+  body:has(#operator[open]) .television[data-cabinet=off]{width:min(100vw,calc(100dvh * 4 / 3))}
+}

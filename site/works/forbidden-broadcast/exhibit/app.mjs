@@ -543,7 +543,7 @@ function frame(now) {
 
 function operator() {
   if (panel.open) panel.close();
-  else { panel.showModal(); devices(); status(); }
+  else { panel.show(); devices(); status(); }
 }
 
 function full() {
@@ -588,6 +588,15 @@ $('sound-toggle').onclick = toggleAudio;
 $('fullscreen').onclick = full;
 $('mirror').onchange = e => { settings.mirror = e.target.checked; save(); };
 $('open-operator').onclick = operator;
+const operatorTabs = panel.querySelectorAll('[data-operator-tab]');
+const operatorGroups = panel.querySelectorAll('[data-operator-group]');
+for (const tab of operatorTabs) {
+  tab.addEventListener('click', () => {
+    const category = tab.dataset.operatorTab;
+    for (const item of operatorTabs) item.setAttribute('aria-pressed', String(item === tab));
+    for (const group of operatorGroups) group.hidden = group.dataset.operatorGroup !== category;
+  });
+}
 $('analog').onchange = e => { settings.analog = e.target.checked; save(); };
 $('cabinet').onchange = e => { settings.cabinet = e.target.checked; save(); };
 $('picture-style').onchange = e => { settings.pictureStyle = e.target.value; save(); };
@@ -681,6 +690,7 @@ window.addEventListener('keydown', e => {
     (target?.tagName === 'INPUT' && /^(text|search|email|password|tel|url|number)$/.test(target.type));
   if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || typing) return;
   const letter = e.key.toLowerCase();
+  if (letter === 'escape' && panel.open) panel.close();
   if (letter === 'd') operator();
   if (letter === 'f') full();
   if (letter === 'm') toggleAudio();

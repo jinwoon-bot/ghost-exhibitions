@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>금지된 방송 · 실종 접수</title>
-  <link rel="stylesheet" href="style.css?v=jangsan-cut">
+  <link rel="stylesheet" href="style.css?v=operator-panel">
 </head>
 <body>
   <div id="television" class="television">
@@ -62,19 +62,26 @@
     <div class="speaker-grille" aria-hidden="true"></div>
   </aside>
   </div>
-  <dialog id="operator">
+  <dialog id="operator" aria-labelledby="operator-title">
     <form method="dialog" class="operator-header">
-      <h2>금지된 방송 · 운영실</h2><button value="close">닫기</button>
+      <h2 id="operator-title">방송 운영실</h2><button value="close">닫기</button>
     </form>
+    <output id="status" class="operator-status" role="status">카메라 대기</output>
+    <nav class="operator-tabs" aria-label="운영 설정 분류">
+      <button type="button" data-operator-tab="camera" aria-pressed="true">카메라</button>
+      <button type="button" data-operator-tab="recognition" aria-pressed="false">인식</button>
+      <button type="button" data-operator-tab="show" aria-pressed="false">연출</button>
+      <button type="button" data-operator-tab="sound" aria-pressed="false">음향</button>
+    </nav>
     <div class="operator-body">
-      <div class="buttons">
+      <div class="buttons operator-actions">
         <button id="sound-toggle">소리 켜기</button>
         <button id="fullscreen">전체화면</button>
         <button id="manual">전체 연출 테스트</button>
         <button id="reset">정상 방송으로 복귀</button>
       </div>
-      <section>
-        <h3>관객 감지</h3>
+      <section data-operator-group="camera">
+        <h3>웹캠 연결</h3>
         <p id="camera-start-hint" class="hint" hidden>전시 PC에서 웹캠을 고른 뒤 시작을 누르세요. 브라우저에서 카메라를 허용하면 방송이 시작됩니다.</p>
         <label>웹캠 <select id="device"><option value="">기본 웹캠</option></select></label>
         <label><input id="allow-face" type="checkbox"> 안내 확인 후 관객 얼굴 삽입 허용</label>
@@ -83,16 +90,18 @@
         <div class="buttons"><button id="connect">웹캠 연결</button><button id="disconnect">연결 종료</button></div>
         <label><input id="mirror" type="checkbox" checked> 사진과 미리보기 좌우 반전</label>
         <label><input id="low-light" type="checkbox" checked> 저조도 보정 및 사람 영역 보조 감지</label>
-        <details><summary>웹캠 미리보기</summary><video id="input" muted playsinline></video></details>
-        <output id="status" role="status">카메라 대기</output>
+        <details open><summary>웹캠 미리보기</summary><video id="input" muted playsinline></video></details>
+      </section>
+      <section data-operator-group="recognition" hidden>
+        <h3>얼굴 검출</h3>
         <label>원거리 얼굴 검출 <select id="face-scan"><option value="off">끔 · 전체 화면만</option><option value="target">자동 · 사람 머리 주변</option><option value="2x2">2×2 · 화면 분할</option><option value="3x2">3×2 · 화면 분할</option></select></label>
         <label>얼굴 신뢰도 <input id="faceConfidence" type="range" min=".32" max=".75" step=".01"><output id="faceConfidence-value"></output></label>
-        <p class="small">분할 모드는 한 번에 한 구역을 더 검사합니다. 얼굴 신뢰도를 낮추면 작은 얼굴을 더 잘 잡을 수 있지만 오검출이 늘 수 있습니다.</p>
-        <label>감지 문턱값 <input id="sensitivity" type="range" min=".12" max=".82" step=".01"><output id="sensitivity-value"></output></label>
+        <p class="hint">먼 얼굴이 작게 보이면 2×2부터 시험하세요. 신뢰도를 낮추면 오검출이 늘 수 있습니다.</p>
+        <label>방송 시작 문턱값 <input id="sensitivity" type="range" min=".12" max=".82" step=".01"><output id="sensitivity-value"></output></label>
       </section>
-      <section>
+      <section data-operator-group="recognition" hidden>
         <h3>거리 보정</h3>
-        <p class="hint">전시 위치에서 먼 점과 촬영할 가까운 점에 차례로 서서 기록하세요. 감지 문턱값을 낮추면 더 먼 거리에서 시작합니다.</p>
+        <p class="hint">전시 위치에서 먼 점과 촬영할 가까운 점에 차례로 서서 기록하세요. </p>
         <label>먼 점 <input id="far" type="range" min=".03" max=".48" step=".005"><output id="far-value"></output></label>
         <label>가까운 점 <input id="near" type="range" min=".055" max=".80" step=".005"><output id="near-value"></output></label>
         <div class="buttons"><button id="mark-far">현재 거리를 먼 점에 기록</button><button id="mark-near">현재 거리를 가까운 점에 기록</button></div>
@@ -101,14 +110,14 @@
         <output id="calibration-feedback" role="status"></output>
         <output id="notice-timing"></output>
       </section>
-      <section>
+      <section data-operator-group="show" hidden>
         <h3>장면 연출</h3>
         <label>수동·시연 뉴스 유지 <input id="lead" type="range" min="2" max="12" step=".1"><output id="lead-value"></output></label>
         <label>실종기록센터 <input id="ident" type="range" min="3.7" max="9" step=".1"><output id="ident-value"></output></label>
         <label>실종자 기록 <input id="setting-notice" type="range" min="4.5" max="12" step=".1"><output id="notice-value"></output></label>
         <label>신호 간섭 <input id="noise" type="range" min="0" max="1" step=".01"><output id="noise-value"></output></label>
       </section>
-      <section>
+      <section data-operator-group="show" hidden>
         <h3>브라운관 화면</h3>
         <label><input id="cabinet" type="checkbox"> TV 외함 표시</label>
         <label><input id="analog" type="checkbox"> 아날로그 질감 사용</label>
@@ -116,7 +125,7 @@
         <label>색 번짐 <input id="chroma" type="range" min="0" max="1" step=".01"><output id="chroma-value"></output></label>
         <label>화면 윤곽 <select id="picture-style"><option value="480">480p풍</option><option value="sharp">선명</option></select></label>
       </section>
-      <section>
+      <section data-operator-group="sound" hidden>
         <h3>음향</h3>
         <p id="audio-status" role="status" class="hint">브라우저에서 재생하려면 소리 켜기를 눌러 주세요.</p>
         <label>마스터 <input id="volume" type="range" min="0" max=".8" step=".01"><output id="volume-value"></output></label>
@@ -125,7 +134,7 @@
         <label>음성 <input id="voiceVolume" type="range" min="0" max="1" step=".01"><output id="voiceVolume-value"></output></label>
         <button id="settings-reset">저장된 운영 설정 초기화</button>
       </section>
-      <section>
+      <section data-operator-group="camera">
         <h3>대체 사진과 데모</h3>
         <label>대체 사진 선택 <input id="fallback" type="file" accept="image/png,image/jpeg,image/webp"></label>
         <div class="buttons"><button id="restore-fallback">기본 인물로 복귀</button><button id="mouse-mode">마우스 데모</button></div>
@@ -139,6 +148,6 @@
     음악 <a href="https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100417">Music Box Theme · Kevin MacLeod</a>
     · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · 발췌, 속도와 음색 조정, 레코드 잡음 추가
   </div>
-  <script type="module" src="app.mjs?v=face-controls"></script>
+  <script type="module" src="app.mjs?v=operator-panel"></script>
 </body>
 </html>
