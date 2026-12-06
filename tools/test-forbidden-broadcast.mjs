@@ -1,4 +1,4 @@
-import { headRegion, scanTile } from '../site/works/forbidden-broadcast/exhibit/detector.mjs';
+import { headRegion, scanTile, trackedFaceRegion } from '../site/works/forbidden-broadcast/exhibit/detector.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Episode, PHOTO_DELAY, COPY } from '../site/works/forbidden-broadcast/exhibit/episode.mjs';
@@ -127,4 +127,13 @@ test('operator scan grids overlap and cover both edges in one sweep', () => {
     assert.ok(tiles[1].x < tiles[0].w && tiles[cols].y < tiles[0].h);
     assert.deepEqual(scanTile(mode, cols * 2, 1280, 720), tiles[0]);
   }
+});
+
+test('tracked-face crops magnify a small face and clamp safely at the image edges', () => {
+  const center = trackedFaceRegion({ x: .5, y: .4, w: .05, h: .09 }, 1280, 720);
+  assert.equal(center.x + center.size / 2, 640);
+  assert.equal(center.y + center.size / 2, 288);
+  const edge = trackedFaceRegion({ x: .98, y: .02, w: .05, h: .09 }, 1280, 720);
+  assert.equal(edge.x + edge.size, 1280);
+  assert.equal(edge.y, 0);
 });

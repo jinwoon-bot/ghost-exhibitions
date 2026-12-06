@@ -1,5 +1,5 @@
 import { Camera } from '../src/camera.mjs';
-import { FaceInput } from './detector.mjs?v=face-controls';
+import { FaceInput } from './detector.mjs?v=tracked-crop';
 import { COPY, PHOTO_DELAY, NOTICE_READ_HOLD, POWER_OFF_SIGNAL, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=mimic-tail';
 import { BroadcastAudio } from './audio.mjs?v=jangsan-cut';
 import { NewsPicture, SignalPicture, clearPhoto, drawCover, loadImage, webcamPortrait } from './visual.mjs?v=portrait-echo';
@@ -367,7 +367,7 @@ async function connect(retry = false) {
   mode = 'camera';
   status();
   try {
-    await camera.start({ cameraId: settings.device, cameraWidth: 960 });
+    await camera.start({ cameraId: settings.device, cameraWidth: 1280 });
     if (request !== generation) return false;
     const connectedId = camera.stream?.getVideoTracks()[0]?.getSettings().deviceId;
     if (settings.device && connectedId && connectedId !== settings.device) {
@@ -502,7 +502,7 @@ function renderRecognitionMonitor(now) {
     const x = (settings.mirror ? 1 - candidate.x : candidate.x) * width;
     const y = candidate.y * height;
     const w = candidate.w * width, h = candidate.h * height;
-    const label = isFace ? '얼굴 · ' + (candidate.w * 100).toFixed(1) + '%' : '사람 영역';
+    const label = isFace ? (candidate.source === 'crop' ? '얼굴 재검출 · ' : '얼굴 · ') + (candidate.w * 100).toFixed(1) + '%' : '사람 영역';
     const labelX = Math.max(0, Math.min(width - ctx.measureText(label).width - 10, x - w / 2));
     const labelY = Math.max(fontSize + 6, y - h / 2);
     const color = isFace ? '#f7ce82' : '#86d8cf';

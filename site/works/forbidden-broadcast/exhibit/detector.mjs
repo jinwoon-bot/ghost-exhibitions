@@ -5,6 +5,12 @@ export function headRegion(person, width, height) {
   return { x: Math.max(0, Math.min(width - size, x)), y: Math.max(0, Math.min(height - size, y)), size };
 }
 
+export function trackedFaceRegion(face, width, height) {
+  const size = Math.min(width, height, Math.max(64, Math.round(Math.max(face.w * width * 3.5, face.h * height * 2.6))));
+  return { x: Math.max(0, Math.min(width - size, Math.round(face.x * width - size / 2))),
+    y: Math.max(0, Math.min(height - size, Math.round(face.y * height - size / 2))), size };
+}
+
 export function scanTile(mode, index, width, height) {
   const columns = mode === '3x2' ? 3 : 2;
   const w = Math.ceil(width / columns * 1.22), h = Math.ceil(height / 2 * 1.22);
@@ -21,7 +27,7 @@ export class FaceInput {
 
   start(backup) {
     this.stop();
-    const worker = new Worker(new URL('./face-worker.js?v=face-controls', import.meta.url));
+    const worker = new Worker(new URL('./face-worker.js?v=tracked-crop', import.meta.url));
     this.worker = worker;
     this.onStatus('얼굴 모델 준비 중');
     return new Promise((resolve, reject) => {
@@ -58,13 +64,19 @@ export class FaceInput {
           case 'crop-ready':
             this.cropReady = true;
             break;
-          case 'sample':
+          case 'sample': {
+            const faces = data.candidates.filter(item => item.kind === 'face');
+            if (faces.length) {
+              this.lastFace = faces.reduce((best, item) => !best || item.w > best.w ? item : best, null);
+              this.faceAt = data.now;
+            }
             this.person = data.candidates.filter(item => item.kind === 'person').sort((a, b) => b.score - a.score)[0] ?? this.person;
             if (data.candidates.some(item => item.kind === 'person')) this.personAt = data.now;
             this.busy = false;
             this.errors = 0;
             this.onSample(data);
             break;
+          }
           case 'skip':
             this.busy = false;
             break;
@@ -103,18 +115,20 @@ export class FaceInput {
     this.videoTime = video.currentTime;
     this.busy = true;
     try {
-      const bitmap = await createImageBitmap(video, { resizeWidth: width, resizeHeight: height, resizeQuality: 'low' });
+      const bitmap = await createImageBitmap(video, { resizeWidth: width, resizeHeight: height, resizeQuality: 'medium' });
       let crop, region;
+      const follow = this.lastFace && now - this.faceAt < 520;
       const targeted = this.person && now - this.personAt < 650;
       const tiled = scan === '2x2' || scan === '3x2';
-      if (this.cropReady && scan !== 'off' && (tiled || targeted) && now - this.cropAt >= 165) {
+      if (this.cropReady && scan !== 'off' && (follow || tiled || targeted) && now - this.cropAt >= (follow ? 95 : 140)) {
         const { videoWidth, videoHeight } = video;
-        const head = !tiled && headRegion(this.person, videoWidth, videoHeight);
+        const head = follow ? trackedFaceRegion(this.lastFace, videoWidth, videoHeight)
+          : !tiled && headRegion(this.person, videoWidth, videoHeight);
         const box = head ? { ...head, w: head.size, h: head.size } : scanTile(scan, this.tileIndex++, videoWidth, videoHeight);
         this.cropAt = now;
         try {
           crop = await createImageBitmap(video, box.x, box.y, box.w, box.h,
-            { resizeWidth: 320, resizeHeight: Math.max(1, Math.round(320 * box.h / box.w)), resizeQuality: 'medium' });
+            { resizeWidth: 416, resizeHeight: Math.max(1, Math.round(416 * box.h / box.w)), resizeQuality: 'medium' });
           region = { x: box.x / videoWidth, y: box.y / videoHeight, w: box.w / videoWidth, h: box.h / videoHeight };
         } catch {}
       }
@@ -137,6 +151,8 @@ export class FaceInput {
     this.cropReady = false;
     this.cropRequested = false;
     this.tileIndex = 0;
+    this.lastFace = null;
+    this.faceAt = -Infinity;
     this.person = null;
     this.personAt = this.cropAt = -Infinity;
     this.errors = 0;

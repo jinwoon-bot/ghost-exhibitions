@@ -49,7 +49,7 @@ function boxes(faces) {
     const x = (left + right) / 2, y = (top + bottom) / 2;
     const w = right - left, h = bottom - top;
     if (w < .038 || h < .038 || w > .96 || h > .96 || x < .01 || x > .99 || y < .01 || y > .99) return [];
-    return [{ x, y, w, h, score: w, kind: 'face' }];
+    return [{ x, y, w, h, score: w, kind: 'face', source: 'full' }];
   });
 }
 
@@ -147,7 +147,7 @@ self.onmessage = async ({ data }) => {
         for (const faceBox of boxes(cropFace.detect(cropCanvas).faceLandmarks)) {
           const w = faceBox.w * region.w;
           faces.push({ ...faceBox, x: region.x + faceBox.x * region.w, y: region.y + faceBox.y * region.h,
-            w, h: faceBox.h * region.h, score: w });
+            w, h: faceBox.h * region.h, score: w, source: 'crop' });
         }
       } catch {}
     }
