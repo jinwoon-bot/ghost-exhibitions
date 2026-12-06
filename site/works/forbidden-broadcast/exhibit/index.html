@@ -85,6 +85,9 @@
         <label><input id="low-light" type="checkbox" checked> 저조도 보정 및 사람 영역 보조 감지</label>
         <details><summary>웹캠 미리보기</summary><video id="input" muted playsinline></video></details>
         <output id="status" role="status">카메라 대기</output>
+        <label>원거리 얼굴 검출 <select id="face-scan"><option value="off">끔 · 전체 화면만</option><option value="target">자동 · 사람 머리 주변</option><option value="2x2">2×2 · 화면 분할</option><option value="3x2">3×2 · 화면 분할</option></select></label>
+        <label>얼굴 신뢰도 <input id="faceConfidence" type="range" min=".32" max=".75" step=".01"><output id="faceConfidence-value"></output></label>
+        <p class="small">분할 모드는 한 번에 한 구역을 더 검사합니다. 얼굴 신뢰도를 낮추면 작은 얼굴을 더 잘 잡을 수 있지만 오검출이 늘 수 있습니다.</p>
         <label>감지 문턱값 <input id="sensitivity" type="range" min=".12" max=".82" step=".01"><output id="sensitivity-value"></output></label>
       </section>
       <section>
@@ -136,6 +139,6 @@
     음악 <a href="https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100417">Music Box Theme · Kevin MacLeod</a>
     · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · 발췌, 속도와 음색 조정, 레코드 잡음 추가
   </div>
-  <script type="module" src="app.mjs?v=face-recovery"></script>
+  <script type="module" src="app.mjs?v=face-controls"></script>
 </body>
 </html>

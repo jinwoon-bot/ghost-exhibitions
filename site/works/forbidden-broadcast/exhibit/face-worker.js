@@ -1,6 +1,9 @@
 let face;
 let cropFace;
 let cropCanvas;
+let cropLoading;
+let confidenceSetting = .48;
+let cropConfidence = .48;
 let pose;
 let poseLoading;
 let sampleCanvas;
@@ -76,8 +79,8 @@ async function initialize() {
   sampleCanvas = new OffscreenCanvas(32, 24);
   sampleContext = sampleCanvas.getContext('2d', { willReadFrequently: true });
   self.postMessage({ type: 'ready' });
-  poseLoading = async () => {
-    await getPose(files, lib);
+  poseLoading = () => getPose(files, lib);
+  cropLoading = async () => {
     try {
       cropFace = await lib.FaceLandmarker.createFromOptions(files, {
         baseOptions: { modelAssetPath: asset('models/face_landmarker.task'), delegate: 'CPU' },
@@ -100,13 +103,23 @@ self.onmessage = async ({ data }) => {
     if (start) await start();
     return;
   }
-  const { bitmap, now, lowLight, crop, region } = data;
+  if (data.type === 'enable-crop') {
+    const start = cropLoading;
+    cropLoading = null;
+    if (start) await start();
+    return;
+  }
+  const { bitmap, now, lowLight, crop, region, confidence = .48 } = data;
   try {
     if (!face || now <= lastFace) {
       self.postMessage({ type: 'skip' });
       return;
     }
     lastFace = now;
+    if (confidence !== confidenceSetting) {
+      await face.setOptions({ minFaceDetectionConfidence: confidence, minFacePresenceConfidence: Math.min(.85, confidence + .07) });
+      confidenceSetting = confidence;
+    }
     const luma = brightness(bitmap);
     let input = bitmap;
     if (lowLight && luma < 82 && luma > 3.5) {
@@ -122,7 +135,12 @@ self.onmessage = async ({ data }) => {
     const faces = luma > 3.5 ? boxes(face.detectForVideo(input, now).faceLandmarks) : [];
     if (!faces.length && crop && cropFace && luma > 3.5) {
       try {
-        cropCanvas ??= new OffscreenCanvas(320, 320);
+        if (cropConfidence !== confidence) {
+          await cropFace.setOptions({ minFaceDetectionConfidence: Math.max(.30, confidence - .06),
+            minFacePresenceConfidence: confidence });
+          cropConfidence = confidence;
+        }
+        if (!cropCanvas || cropCanvas.height !== crop.height) cropCanvas = new OffscreenCanvas(crop.width, crop.height);
         const ctx = cropCanvas.getContext('2d');
         ctx.filter = lowLight && luma < 82 ? 'brightness(' + Math.min(2.75, 93 / luma) + ')' : 'none';
         ctx.drawImage(crop, 0, 0);
@@ -145,7 +163,7 @@ self.onmessage = async ({ data }) => {
   } finally {
     bitmap?.close();
     crop?.close();
-    cropCanvas?.getContext('2d').clearRect(0, 0, 320, 320);
+    cropCanvas?.getContext('2d').clearRect(0, 0, cropCanvas.width, cropCanvas.height);
     if (gainCanvas) gainContext.clearRect(0, 0, gainCanvas.width, gainCanvas.height);
     sampleContext?.clearRect(0, 0, 32, 24);
   }

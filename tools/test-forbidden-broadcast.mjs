@@ -1,4 +1,4 @@
-import { headRegion } from '../site/works/forbidden-broadcast/exhibit/detector.mjs';
+import { headRegion, scanTile } from '../site/works/forbidden-broadcast/exhibit/detector.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Episode, PHOTO_DELAY, COPY } from '../site/works/forbidden-broadcast/exhibit/episode.mjs';
@@ -116,4 +116,15 @@ test('head crops use source pixels, stay above the shoulders, and clamp at frame
   const edge = headRegion({ x: .99, y: .1, w: .25 }, 640, 480);
   assert.equal(edge.x + edge.size, 640);
   assert.equal(edge.y, 0);
+});
+
+test('operator scan grids overlap and cover both edges in one sweep', () => {
+  for (const [mode, cols] of [['2x2', 2], ['3x2', 3]]) {
+    const tiles = Array.from({ length: cols * 2 }, (_, i) => scanTile(mode, i, 1280, 720));
+    assert.equal(tiles[0].x, 0);
+    assert.equal(tiles[cols - 1].x + tiles[cols - 1].w, 1280);
+    assert.equal(tiles[cols].y + tiles[cols].h, 720);
+    assert.ok(tiles[1].x < tiles[0].w && tiles[cols].y < tiles[0].h);
+    assert.deepEqual(scanTile(mode, cols * 2, 1280, 720), tiles[0]);
+  }
 });

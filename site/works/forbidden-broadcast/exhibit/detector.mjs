@@ -5,6 +5,13 @@ export function headRegion(person, width, height) {
   return { x: Math.max(0, Math.min(width - size, x)), y: Math.max(0, Math.min(height - size, y)), size };
 }
 
+export function scanTile(mode, index, width, height) {
+  const columns = mode === '3x2' ? 3 : 2;
+  const w = Math.ceil(width / columns * 1.22), h = Math.ceil(height / 2 * 1.22);
+  return { x: Math.round((index % columns) * (width - w) / (columns - 1)),
+    y: index % (columns * 2) < columns ? 0 : height - h, w, h };
+}
+
 export class FaceInput {
   constructor(onSample, onStatus) {
     this.onSample = onSample;
@@ -14,7 +21,7 @@ export class FaceInput {
 
   start(backup) {
     this.stop();
-    const worker = new Worker(new URL('./face-worker.js?v=face-recovery', import.meta.url));
+    const worker = new Worker(new URL('./face-worker.js?v=face-controls', import.meta.url));
     this.worker = worker;
     this.onStatus('얼굴 모델 준비 중');
     return new Promise((resolve, reject) => {
@@ -82,30 +89,37 @@ export class FaceInput {
     }
   }
 
-  async tick(video, now, lowLight) {
+  async tick(video, now, lowLight, scan = 'target', confidence = .48) {
     if (!this.ready || this.busy || now - this.clock < 83 || video.readyState < 2 || this.videoTime === video.currentTime) return;
     const worker = this.worker;
     const width = Math.min(544, video.videoWidth);
     const height = Math.round(video.videoHeight * width / video.videoWidth);
     if (!width || !height) return;
+    if (scan !== 'off' && !this.cropRequested) {
+      this.cropRequested = true;
+      worker.postMessage({ type: 'enable-crop' });
+    }
     this.clock = now;
     this.videoTime = video.currentTime;
     this.busy = true;
     try {
       const bitmap = await createImageBitmap(video, { resizeWidth: width, resizeHeight: height, resizeQuality: 'low' });
       let crop, region;
-      if (this.cropReady && this.person && now - this.personAt < 650 && now - this.cropAt >= 165) {
+      const targeted = this.person && now - this.personAt < 650;
+      const tiled = scan === '2x2' || scan === '3x2';
+      if (this.cropReady && scan !== 'off' && (tiled || targeted) && now - this.cropAt >= 165) {
         const { videoWidth, videoHeight } = video;
-        const box = headRegion(this.person, videoWidth, videoHeight);
+        const head = !tiled && headRegion(this.person, videoWidth, videoHeight);
+        const box = head ? { ...head, w: head.size, h: head.size } : scanTile(scan, this.tileIndex++, videoWidth, videoHeight);
         this.cropAt = now;
         try {
-          crop = await createImageBitmap(video, box.x, box.y, box.size, box.size,
-            { resizeWidth: 320, resizeHeight: 320, resizeQuality: 'medium' });
-          region = { x: box.x / videoWidth, y: box.y / videoHeight, w: box.size / videoWidth, h: box.size / videoHeight };
+          crop = await createImageBitmap(video, box.x, box.y, box.w, box.h,
+            { resizeWidth: 320, resizeHeight: Math.max(1, Math.round(320 * box.h / box.w)), resizeQuality: 'medium' });
+          region = { x: box.x / videoWidth, y: box.y / videoHeight, w: box.w / videoWidth, h: box.h / videoHeight };
         } catch {}
       }
       if (worker === this.worker && this.ready) {
-        worker.postMessage({ type: 'frame', now, bitmap, lowLight, crop, region }, crop ? [bitmap, crop] : [bitmap]);
+        worker.postMessage({ type: 'frame', now, bitmap, lowLight, crop, region, confidence }, crop ? [bitmap, crop] : [bitmap]);
       } else { bitmap.close(); crop?.close(); }
     } catch {
       if (worker === this.worker) this.busy = false;
@@ -121,6 +135,8 @@ export class FaceInput {
     this.busy = false;
     this.backup = false;
     this.cropReady = false;
+    this.cropRequested = false;
+    this.tileIndex = 0;
     this.person = null;
     this.personAt = this.cropAt = -Infinity;
     this.errors = 0;

@@ -1,5 +1,5 @@
 import { Camera } from '../src/camera.mjs';
-import { FaceInput } from './detector.mjs?v=face-recovery';
+import { FaceInput } from './detector.mjs?v=face-controls';
 import { COPY, PHOTO_DELAY, NOTICE_READ_HOLD, POWER_OFF_SIGNAL, Episode, Proximity, clamp, smooth, timing } from './episode.mjs?v=mimic-tail';
 import { BroadcastAudio } from './audio.mjs?v=jangsan-cut';
 import { NewsPicture, SignalPicture, clearPhoto, drawCover, loadImage, webcamPortrait } from './visual.mjs?v=portrait-echo';
@@ -12,6 +12,7 @@ const musicBox = params.get('variant') === 'music-box';
 const portraitEcho = musicBox || params.get('variant') === 'portrait-echo';
 const ranges = {
   ...timing,
+  faceConfidence: { value: .48, min: .32, max: .75 },
   sensitivity: { value: .34, min: .12, max: .82 },
   volume: { value: .55, min: 0, max: .8 },
   musicVolume: { value: .55, min: 0, max: 1 },
@@ -63,6 +64,7 @@ function loadSettings() {
     far,
     near: number(data.near ?? defaults.near, Math.max(defaults.near, far + minimumRange),
       Math.max(rangeLimit.nearMin, far + minimumRange), rangeLimit.nearMax),
+    faceScan: ['off', 'target', '2x2', '3x2'].includes(data.faceScan) ? data.faceScan : 'target',
     mirror: typeof data.mirror === 'boolean' ? data.mirror : true,
     lowLight: typeof data.lowLight === 'boolean' ? data.lowLight : true,
     ...Object.fromEntries(Object.entries(ranges).map(([name, rule]) =>
@@ -91,6 +93,7 @@ function syncSettings() {
     settingInput(name).value = settings[name];
     $(name + '-value').value = name in timing ? settings[name].toFixed(1) + '초' : Math.round(settings[name] * 100) + '%';
   }
+  $('face-scan').value = settings.faceScan;
   $('mirror').checked = settings.mirror;
   $('low-light').checked = settings.lowLight;
   $('analog').checked = settings.analog;
@@ -458,7 +461,7 @@ function frame(now) {
 
   if (mode === 'camera' && cameraWanted) {
     const live = camera.healthy(now);
-    if (live) face.tick(video, now, settings.lowLight);
+    if (live) face.tick(video, now, settings.lowLight, settings.faceScan, settings.faceConfidence);
     if (!busy && !retryAt && (face.stalled(now) || (live && !face.ready))) {
       modelState = '인식이 멈춰 재연결 대기 중';
       face.stop();
@@ -596,6 +599,7 @@ $('allow-face').onchange = () => {
     $('photo-status').textContent = '사진 미확인';
   }
 };
+$('face-scan').onchange = e => { settings.faceScan = e.target.value; save(); };
 $('low-light').onchange = e => { settings.lowLight = e.target.checked; if (settings.lowLight) face.enableBackup(); save(); };
 $('device').onchange = e => { settings.device = e.target.value; save(); if (mode === 'camera') connect(); };
 for (const name of Object.keys(ranges)) {
